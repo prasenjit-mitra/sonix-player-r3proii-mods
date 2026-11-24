@@ -1820,11 +1820,12 @@ void cover_free(cover_image_t *img) {
 // The largest thumbnail kept in the thumbs table; the player's own cover has a
 // table of its own (see the player's cover below).
 //
-// The album carousel sets the ceiling: it decodes at 210, and a carousel that
+// The album carousel sets the ceiling: it decodes at 280, and a carousel that
 // re-decoded every cover on every visit would be the one page that never got
-// cheaper the second time. An entry at that size is worth keeping for the few
+// cheaper the second time -- with large embedded artwork that is seconds per
+// cover. An entry at that size (about 150 KB) is worth keeping for the few
 // hundred albums a card holds, but not for anything larger.
-#define THUMB_DISK_MAX_SIZE 216
+#define THUMB_DISK_MAX_SIZE 280
 #define THUMB_WAV_EPOCH "|w2"
 
 // A cached "no artwork here" is a row with no width, and its height carries

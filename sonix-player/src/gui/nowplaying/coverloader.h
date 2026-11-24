@@ -22,22 +22,24 @@
 // Browser rows use slots 0..9; the library index pages (medialist.c) use
 // 12..23 for the name lists and 24..35 for the track lists; the search page
 // takes 36..59 -- its twelve track hits and twelve album hits; the audiobook
-// list takes 60..71 for its twelve rows; one artist's records take 72..83; the
-// album carousel takes 84..89; and the cover at the head of an album's tracks
-// takes 90; the podcasts on the card take 91..102 for their twelve rows, 103
-// for the cover at the head of one of them and 104..107 for the episodes being
-// listened to -- so the pools never trample each other's requests.
-#define COVERLOADER_SLOTS 108
+// list takes 60..71 for its twelve rows; one artist's records take 72..83;
+// 84..89 are free (the old vertical carousel's); the cover at the head of an
+// album's tracks takes 90; the podcasts on the card take 91..102 for their
+// twelve rows, 103 for the cover at the head of one of them and 104..107 for the
+// episodes being listened to; and the album carousel takes 108..118 -- so the
+// pools never trample each other's requests.
+#define COVERLOADER_SLOTS 119
 #define COVERLOADER_SEARCH_BASE 36
 #define COVERLOADER_SEARCH_COUNT 24
 #define COVERLOADER_AUDIOBOOKS_BASE 60
 
-// The album carousel's six places take 84..89 -- five that can be seen and one
-// that is always just off an edge, because the column scrolls through the
-// positions in between and not only from one record to the next. It asks for
-// bigger pictures than any list does -- 210 px against the lists' 72 -- but
-// never more than six at a time, and only while its page is the one on screen.
-#define COVERLOADER_COVERFLOW_BASE 84
+// The album carousel's eleven covers take 108..118, one per cover it holds (the
+// slot travels with the cover as the row scrolls, so a decode in flight is not
+// thrown away when the row moves by one). It asks for bigger pictures than any
+// list does -- 280 px against the lists' 72 -- but never more than two at a
+// time, and only while its sheet is up.
+#define COVERLOADER_COVERFLOW_BASE 108
+#define COVERLOADER_COVERFLOW_COUNT 11
 
 // The big cover above an album's tracks, when the album page is laid out with
 // one (Music > Library). One picture, the size of most of the
