@@ -64,6 +64,9 @@
 #include "src/system/device/power.h"
 #include "src/system/streaming/radio.h"
 #include "src/system/device/screenshot.h"
+#ifdef HOST_BUILD
+#include "src/system/device/hostinput.h"
+#endif
 #include "src/system/device/sysinfo.h"
 #include "src/system/net/tls.h"
 #include "src/system/device/system.h"
@@ -2293,6 +2296,7 @@ int main(int argc, char **argv) {
 
 #ifdef HOST_BUILD
 	lv_timer_create(host_shot_poll_cb, 200, NULL); // see host_shot_poll_cb
+	hostinput_init(); // scripted touches for testing, see hostinput.c
 #endif
 
 	// The media player bluez shows to the headphones. After gui_init, because
