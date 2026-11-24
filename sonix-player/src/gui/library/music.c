@@ -43,6 +43,9 @@ static void open_most_played(void) {
 }
 static void open_browse(void) { switch_screen(browser_screen); }
 static void open_playlists(void) { playlistpage_open(); }
+// The carousel is a sheet over this page rather than a screen of its own, so
+// the tile opens it in place.
+static void open_coverflow(void) { coverflow_open(); }
 
 static lv_obj_t *tile_grid;
 static gui_config_t *grid_cfg;
@@ -74,6 +77,7 @@ static const struct {
 								{"music_most_played", &icon_menu_most_played, NULL, open_most_played}},
 	[MUSIC_TILE_PLAYLISTS] = {"playlists", {"playlists", &icon_menu_playlist, NULL, open_playlists}},
 	[MUSIC_TILE_BROWSE] = {"browse", {"music_browse", &icon_menu_explorer, NULL, open_browse}},
+	[MUSIC_TILE_COVERFLOW] = {"coverflow", {"cover_flow", &icon_menu_coverflow, NULL, open_coverflow}},
 };
 
 static music_tile_t in_use[MUSIC_TILE_COUNT];
