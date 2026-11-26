@@ -1131,7 +1131,30 @@ static void fling(void) {
 typedef struct {
 	int written;
 	char artist[192];
+	// Each row's length label and its track, filled in by back_fill_durations()
+	// once the window is read: library_index_window() calls track_fill_cb with
+	// the library lock held, and library_track_duration() takes the same,
+	// non-recursive lock.
+	lv_obj_t *duration[CF_BACK_ROWS];
+	char *path[CF_BACK_ROWS];
 } track_fill_t;
+
+// The track's length on the right of its row, as the scan stored it (the same
+// lookup and format as the library lists since 1.3.3). Hidden when the scan could
+// not read it: no length is better than a wrong "0:00".
+static void back_fill_durations(track_fill_t *fill) {
+	for (int i = 0; i < fill->written; i++) {
+		long seconds = fill->path[i] ? library_track_duration(fill->path[i]) : -1;
+		if (seconds > 0 && fill->duration[i]) {
+			char text[16];
+			formatDoubleSeconds((double)seconds, text, sizeof(text));
+			lv_label_set_text(fill->duration[i], text);
+			lv_obj_set_hidden(fill->duration[i], false);
+		}
+		free(fill->path[i]);
+		fill->path[i] = NULL;
+	}
+}
 
 static void track_clicked_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
@@ -1157,7 +1180,6 @@ static void track_clicked_cb(lv_event_t *e) {
 }
 
 static bool track_fill_cb(const char *name, const char *path, const char *artist, void *user) {
-	(void)path;
 	track_fill_t *fill = user;
 	if (fill->written >= CF_BACK_ROWS) {
 		return false;
@@ -1195,6 +1217,16 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_style_text_color(label, theme()->text_primary, 0);
 	lv_obj_set_style_text_font(label, &font_ui_20, 0);
 	lv_label_set_text(label, name ? name : "");
+
+	// The length, against the right edge; the title is cut before it. Before
+	// the hairline, which has to stay the row's last child (see back_fill).
+	lv_obj_t *duration = lv_label_create(row);
+	lv_obj_add_style(duration, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(duration, &font_ui_18, 0);
+	lv_label_set_text(duration, "");
+	lv_obj_set_hidden(duration, true);
+	fill->duration[number - 1] = duration;
+	fill->path[number - 1] = path && path[0] ? strdup(path) : NULL;
 
 	// A hairline under every row but the last, a child of the row so it
 	// travels with it.
@@ -1235,6 +1267,7 @@ static void back_fill(const char *album) {
 	}
 	track_fill_t fill = {0};
 	library_index_window(back_ix, 0, CF_BACK_ROWS, track_fill_cb, &fill);
+	back_fill_durations(&fill); // the lock is free again; frees the paths
 	back_count = library_index_count(back_ix);
 
 	if (fill.artist[0]) {
