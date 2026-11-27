@@ -51,6 +51,8 @@
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/qobuzsync.h"
+#include "src/gui/streaming/navidromepage.h"
+#include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
 #include "src/system/core/utils.h"
@@ -3686,6 +3688,13 @@ bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out) {
 // service": the two caches live in different directories, so a path can answer
 // yes to at most one, which makes it impossible by construction for the player
 // to believe a track comes from both.
+// The playing track's id on the Navidrome server, when it is one.
+static bool current_navidrome_sid(char *out, size_t size) {
+	device_state_t state;
+	device_state_get(&state);
+	return state.current_file[0] && subsoniccache_track_sid(state.current_file, out, size);
+}
+
 static long current_tidal_track(void) {
 	device_state_t state;
 	device_state_get(&state);
@@ -3748,6 +3757,7 @@ static void update_fav_button(void) {
 	long qobuz_id = 0;
 	long tidal_id = 0;
 	long long feed_id = 0;
+	char navidrome_sid[SUBSONIC_ID_MAX];
 	if (radio_current_station(&station)) {
 		starred = radio_fav_contains(station.uuid);
 	} else if (podcast_current_feed(&feed_id, NULL)) {
@@ -3765,6 +3775,10 @@ static void update_fav_button(void) {
 	} else if ((tidal_id = current_tidal_track()) > 0) {
 		starred = tidalsync_is_favorite(tidal_id);
 		tidalsync_favorites_refresh(tidal_favorites_changed);
+	} else if (current_navidrome_sid(navidrome_sid, sizeof(navidrome_sid))) {
+		// A Navidrome track: its star on the server, as the lists reported it.
+		bool on = false;
+		starred = subsonic_starred_known(navidrome_sid, &on) && on;
 	} else {
 		// device_state, not audio_get_current_file(): the star is drawn from
 		// one source and toggled from another, and when the two disagreed the
@@ -3818,6 +3832,19 @@ static void tidal_fav_done(bool ok, const char *error, void *user) {
 	gui_post(fav_error_async, NULL);
 }
 
+// The star of a Navidrome track failed: it goes back to what it was.
+static char navidrome_fav_sid[SUBSONIC_ID_MAX];
+static bool navidrome_fav_want;
+
+static void navidrome_fav_done(bool ok, const char *error, void *user) {
+	(void)user;
+	if (!ok) {
+		subsonic_note_starred(navidrome_fav_sid, !navidrome_fav_want);
+	}
+	snprintf(fav_error, sizeof(fav_error), "%s", ok ? "" : (error && error[0] ? error : tr("navidrome_change_refused")));
+	gui_post(fav_error_async, NULL);
+}
+
 static void fav_btn_event_cb(lv_event_t *e) {
 	(void)e;
 
@@ -3867,6 +3894,16 @@ static void fav_btn_event_cb(lv_event_t *e) {
 	if (tidal_id > 0) {
 		bool want = !tidalsync_is_favorite(tidal_id);
 		tidalsync_favorite_toggle(tidal_id, want, tidal_fav_done, NULL);
+		update_fav_button();
+		return;
+	}
+
+	// A Navidrome track is starred on the server, for the same reason.
+	if (subsoniccache_track_sid(state.current_file, navidrome_fav_sid, sizeof(navidrome_fav_sid))) {
+		bool on = false;
+		navidrome_fav_want = !(subsonic_starred_known(navidrome_fav_sid, &on) && on);
+		subsonic_note_starred(navidrome_fav_sid, navidrome_fav_want); // shows at once
+		navidromepage_star_track(navidrome_fav_sid, navidrome_fav_want, navidrome_fav_done, NULL);
 		update_fav_button();
 		return;
 	}

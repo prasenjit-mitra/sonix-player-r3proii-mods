@@ -16,6 +16,22 @@
 #include "src/system/device/usb.h"
 
 #define GRID_GAP 14
+#define LIST_ROW_H 88	  // a page of tiles shown as a list (gridpage_set_list_mode)
+#define LIST_ICON_PX 64
+#define LIST_GAP 10
+
+// The grids that show their entries as a list instead of tiles.
+#define LIST_GRIDS_MAX 8
+static lv_obj_t *list_grids[LIST_GRIDS_MAX];
+
+static bool is_list(lv_obj_t *grid) {
+	for (int i = 0; i < LIST_GRIDS_MAX; i++) {
+		if (grid && list_grids[i] == grid) {
+			return true;
+		}
+	}
+	return false;
+}
 #define TILE_RADIUS 12 // Adwaita card radius
 
 static void unavailable_cb(lv_event_t *e) {
@@ -105,12 +121,91 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	}
 }
 
+// One entry as a list row: its picture small on the left, its name, and a
+// chevron. The same children in the same order as a tile (picture, then
+// caption), so gridpage_set_tile() repaints either.
+static void add_list_row(lv_obj_t *grid, const grid_entry_t *entry) {
+	lv_obj_t *row = lv_btn_create(grid);
+	lv_obj_set_size(row, lv_pct(100), LIST_ROW_H);
+	lv_obj_add_style(row, &theme_style_card, 0);
+	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_radius(row, TILE_RADIUS, 0);
+	lv_obj_set_style_shadow_width(row, 0, 0);
+	lv_obj_set_style_pad_hor(row, 14, 0);
+	lv_obj_set_style_pad_column(row, 16, 0);
+	lv_obj_set_event_bubble(row, true);
+	lv_obj_set_scrollable(row, false);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	lv_obj_t *icon = lv_image_create(row);
+	lv_image_set_src(icon, entry->icon);
+	lv_obj_set_size(icon, LIST_ICON_PX, LIST_ICON_PX);
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_STRETCH);
+
+	lv_obj_t *label = lv_label_create(row);
+	lv_label_set_text(label, tr(entry->label));
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(label, &font_ui_24_bold, 0);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+	lv_obj_set_flex_grow(label, 1);
+
+	lv_obj_t *chev = lv_image_create(row);
+	lv_image_set_src(chev, &icon_chevron_right);
+	lv_obj_add_style(chev, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(chev, LV_OPA_COVER, 0);
+
+	if (entry->target) {
+		lv_obj_add_event_cb(row, switch_screen_cb, LV_EVENT_CLICKED, *entry->target);
+	} else if (entry->action) {
+		lv_obj_add_event_cb(row, action_cb, LV_EVENT_CLICKED, (void *)entry->action);
+	} else {
+		lv_obj_add_event_cb(row, unavailable_cb, LV_EVENT_CLICKED, (void *)entry->label);
+		lv_obj_set_style_opa(icon, LV_OPA_40, 0);
+		lv_obj_add_style(label, &theme_style_text_dim, 0);
+	}
+}
+
+void gridpage_set_list_mode(lv_obj_t *grid, bool on) {
+	if (!grid || is_list(grid) == on) {
+		return;
+	}
+	for (int i = 0; i < LIST_GRIDS_MAX; i++) {
+		if (on && !list_grids[i]) {
+			list_grids[i] = grid;
+			break;
+		}
+		if (!on && list_grids[i] == grid) {
+			list_grids[i] = NULL;
+			break;
+		}
+	}
+	// A list is one column that scrolls; the tiles are rows that wrap and fit.
+	lv_obj_set_flex_flow(grid, on ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_style_pad_gap(grid, on ? LIST_GAP : GRID_GAP, 0);
+	lv_obj_set_scrollable(grid, on);
+	if (on) {
+		lv_obj_set_scroll_dir(grid, LV_DIR_VER);
+		lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_ACTIVE);
+		lv_obj_set_scroll_elastic(grid, false);
+	} else {
+		lv_obj_scroll_to_y(grid, 0, LV_ANIM_OFF);
+	}
+}
+
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
 						  int rows, bool clear_corner_buttons) {
 	if (!grid) {
 		return;
 	}
 	lv_obj_clean(grid);
+
+	if (is_list(grid)) {
+		for (int i = 0; i < count; i++) {
+			add_list_row(grid, &entries[i]);
+		}
+		return;
+	}
 
 	int top = clear_corner_buttons ? settingsrow_content_top(cfg) : cfg->top_bar_height;
 	int usable_w = cfg->screen_width - (2 * cfg->padding);

@@ -19,6 +19,11 @@ extern lv_obj_t *navidrome_screen;
 // album"). False when it cannot be done (not signed in, missing id).
 bool navidromepage_open_album(const char *album_id, const char *title);
 
+// Stars or unstars a track on the server, on a thread of its own; `done` is
+// called on that thread.
+void navidromepage_star_track(const char *sid, bool add, void (*done)(bool ok, const char *error, void *user),
+							  void *user);
+
 // The list page, for callers that need to know where back leads.
 extern lv_obj_t *navidrome_list_screen;
 

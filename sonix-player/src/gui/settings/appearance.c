@@ -8,6 +8,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/shell/corners.h"
+#include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -54,6 +55,23 @@ static void rounded_corners_cb(lv_event_t *e) {
 static void dynamic_tint_cb(lv_event_t *e) {
 	(void)e;
 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
+}
+
+// The home page as tiles or as a list (main_menu.h), applied at once.
+static lv_obj_t *home_layout_pill[2]; // grid / list
+
+static void refresh_home_layout_pills(void) {
+	bool list = main_menu_is_list();
+	settingsrow_pill_active(home_layout_pill[0], !list);
+	settingsrow_pill_active(home_layout_pill[1], list);
+}
+
+static void home_layout_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	main_menu_set_list((int)(intptr_t)lv_event_get_user_data(e) == 1);
+	refresh_home_layout_pills();
 }
 
 static void refresh_text_size_pills(void) {
@@ -319,6 +337,11 @@ void appearance_init(gui_config_t *cfg) {
 
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.
+	lv_obj_t *home_pills;
+	settingsrow_pills(container, "appearance_home_layout", &home_pills);
+	home_layout_pill[0] = settingsrow_pill(home_pills, "appearance_home_grid", 0, home_layout_cb);
+	home_layout_pill[1] = settingsrow_pill(home_pills, "appearance_home_list", 1, home_layout_cb);
+
 	lv_obj_t *text_size_pills;
 	settingsrow_pills(container, "appearance_text_size", &text_size_pills);
 	text_size_pill[FONTS_TEXT_NORMAL] =
@@ -356,6 +379,8 @@ void appearance_init(gui_config_t *cfg) {
 	refresh_clock_buttons();
 	refresh_accent_buttons();
 	refresh_text_size_pills();
+	refresh_home_layout_pills();
+	theme_register_refresh(refresh_home_layout_pills);
 	theme_register_refresh(refresh_buttons);
 	theme_register_refresh(refresh_text_size_pills);
 	theme_register_refresh(refresh_clock_buttons);

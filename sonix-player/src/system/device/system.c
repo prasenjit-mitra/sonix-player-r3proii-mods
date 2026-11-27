@@ -474,6 +474,15 @@ static const char *pick_sd_device(const storage_config_t *storage_cfg) {
 static const char *pick_sd_root(const storage_config_t *storage_cfg) {
 	size_t count = sizeof(SD_ROOT_CANDIDATES) / sizeof(SD_ROOT_CANDIDATES[0]);
 
+#ifdef HOST_BUILD
+	// The simulator's card is the folder SONIX_SD_ROOT names, even on a
+	// machine that happens to have a /mnt/sd_0 of its own.
+	const char *forced = getenv("SONIX_SD_ROOT");
+	if (forced && forced[0] && access(forced, F_OK) == 0) {
+		return forced;
+	}
+#endif
+
 	if (storage_cfg->mount_point && is_mounted(storage_cfg->mount_point)) {
 		return storage_cfg->mount_point;
 	}

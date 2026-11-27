@@ -1893,11 +1893,30 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"settings", open_settings_cb, NULL},
 	};
 
+	// A streamed track is a cache file that will be gone soon: a rating kept
+	// against it would vanish with it, so it is not offered.
+	static const popover_item_t ITEMS_STREAMED[] = {
+		{"trackmenu_queue", open_queue_cb, NULL},
+		{"add_to_playlist", add_to_playlist_cb, NULL},
+		{"show_album", open_album_cb, NULL},
+		{"details", open_details_cb, NULL},
+		{"settings", open_settings_cb, NULL},
+	};
+
 	device_state_t state;
 	device_state_get(&state);
 	bool podcast = state.current_file[0] && podcastcache_is_episode(state.current_file);
+	bool streamed = state.current_file[0] && (qobuzcache_owns(state.current_file) ||
+											  tidalcache_owns(state.current_file) ||
+											  subsoniccache_owns(state.current_file));
 
-	popover_show(anchor, podcast ? ITEMS_PODCAST : ITEMS, podcast ? 5 : 6);
+	if (podcast) {
+		popover_show(anchor, ITEMS_PODCAST, 5);
+	} else if (streamed) {
+		popover_show(anchor, ITEMS_STREAMED, 5);
+	} else {
+		popover_show(anchor, ITEMS, 6);
+	}
 }
 
 void trackmenu_init(gui_config_t *cfg) {

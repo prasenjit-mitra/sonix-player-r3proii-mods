@@ -132,7 +132,12 @@ const char *subsoniccache_dir(void);
 // unaided by both metadata.c and the cover loader (which already finds an image
 // named after the track).
 void subsoniccache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
-							   const char *album, const char *album_id, int track_number, const char *cover_url);
+							   const char *album, const char *album_id, int track_number, const char *cover_url,
+							   const char *sid);
+
+// The server's id of the track, read back from the sidecar: what the player's
+// star sends to the server. False if the path is not from this cache.
+bool subsoniccache_track_sid(const char *path, char *out, size_t size);
 
 // The Qobuz album id the track belongs to, read back from the sidecar. False if
 // the path is not from this cache or the sidecar does not say. Used by "Show

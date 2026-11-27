@@ -342,6 +342,11 @@ static void star_async(bool album, const char *id, bool add, void (*done)(bool, 
 	}
 }
 
+void navidromepage_star_track(const char *sid, bool add, void (*done)(bool ok, const char *error, void *user),
+							  void *user) {
+	star_async(false, sid, add, done, user);
+}
+
 static void do_track_add(void *user) {
 	(void)user;
 	if (menu_index < 0 || menu_index >= result_count) {
@@ -850,7 +855,8 @@ static void fill_list(int from) {
 		case JOB_SEARCH_ARTISTS:
 		case JOB_ARTISTS: {
 			const subsonic_artist_t *a = &result_artists[i];
-			snprintf(detail, sizeof(detail), "%d album", a->album_count);
+			snprintf(detail, sizeof(detail), tr(a->album_count == 1 ? "navidrome_one_album" : "navidrome_n_albums"),
+					 a->album_count);
 			make_row(a->name, a->album_count > 0 ? detail : "", a->image, false, i);
 			break;
 		}
@@ -1216,7 +1222,7 @@ static bool prepare_track(const subsonic_track_t *track, char *path, size_t size
 	}
 
 	subsoniccache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, track->cover);
+							  track->track_number, track->cover, track->sid);
 	// Prefetched tracks count too: they are files taking up card space, which is
 	// what the periodic cleanup has to keep in check.
 	subsoniccache_note_played(path);
@@ -1266,7 +1272,7 @@ static void do_play(int index) {
 	// Tags BEFORE starting playback: that is when device_state reads the
 	// metadata, and a moment later would be too late.
 	subsoniccache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, NULL);
+							  track->track_number, NULL, track->sid);
 
 	// --- the queue: the WHOLE list, not only what has downloaded ------------
 	//
@@ -1315,7 +1321,7 @@ static void do_play(int index) {
 		}
 		const subsonic_track_t *t = &queued_tracks[i];
 		subsoniccache_write_sidecars(t->id, subsonic_track_mime(t), t->title, t->artist, t->album, t->album_id,
-									 t->track_number, NULL);
+									 t->track_number, NULL, t->sid);
 	}
 
 	device_state_play_list(path_ptr, queued_count, start);
@@ -1324,7 +1330,7 @@ static void do_play(int index) {
 	// not worth delaying the first note for. It deliberately comes before the
 	// player is opened, so the image is there when the page appears.
 	subsoniccache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, track->cover);
+							  track->track_number, track->cover, track->sid);
 
 	gui_post(play_started_async, NULL);
 
@@ -2353,7 +2359,7 @@ static void build_settings_page(gui_config_t *cfg) {
 		quality_pills[i] = btn;
 	}
 
-	settingsrow_action(container, "leave", logout_cb, NULL);
+	settingsrow_action(container, "navidrome_sign_out", logout_cb, NULL);
 
 	quality_refresh();
 	theme_register_refresh(quality_refresh);

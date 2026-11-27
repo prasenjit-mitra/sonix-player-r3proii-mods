@@ -43,6 +43,11 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
 						  int rows, bool clear_corner_buttons);
 
+// Shows the entries as a list -- picture, name, chevron, one per row --
+// instead of tiles, or tiles again. The entries are put back by the next
+// gridpage_set_entries().
+void gridpage_set_list_mode(lv_obj_t *grid, bool on);
+
 // Lets a grid built with more entries than `columns` x `rows` scroll to the
 // rest, the tiles keeping the size that grid gives them.
 void gridpage_set_scrolling(lv_obj_t *grid);

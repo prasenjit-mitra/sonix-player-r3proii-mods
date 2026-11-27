@@ -272,5 +272,7 @@ extern const lv_image_dsc_t icon_menu_smart_played;
 extern const lv_image_dsc_t icon_menu_smart_rated;
 extern const lv_image_dsc_t icon_menu_smart_never;
 extern const lv_image_dsc_t icon_menu_navidrome;
+extern const lv_image_dsc_t icon_view_grid;
+extern const lv_image_dsc_t icon_view_list;
 
 #endif // ICONS_H

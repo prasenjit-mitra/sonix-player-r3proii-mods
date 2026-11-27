@@ -510,6 +510,16 @@ bool subsoniccache_album_id(const char *path, char *out, size_t size) {
 	return read_tag(path, "album_id", out, size);
 }
 
+bool subsoniccache_track_sid(const char *path, char *out, size_t size) {
+	if (!subsoniccache_owns(path)) {
+		if (out && size) {
+			out[0] = '\0';
+		}
+		return false;
+	}
+	return read_tag(path, "sid", out, size) && out[0];
+}
+
 // The Qobuz track id from the local path: the file name is nothing but the id
 // ("12345678.flac"), so it maps back without keeping state anywhere. Returns 0
 // when the path is not from this cache or the name is not a number.
@@ -999,7 +1009,8 @@ bool subsoniccache_owns(const char *path) {
 }
 
 void subsoniccache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
-							   const char *album, const char *album_id, int track_number, const char *cover_url) {
+							   const char *album, const char *album_id, int track_number, const char *cover_url,
+							   const char *sid) {
 	if (!subsoniccache_ready()) {
 		return;
 	}
@@ -1033,6 +1044,7 @@ void subsoniccache_write_sidecars(long track_id, const char *mime, const char *t
 		// album" in the player needs to know which Qobuz album to open. The
 		// name is not enough, since different albums share a title.
 		fprintf(f, "album_id=%s\n", album_id ? album_id : "");
+		fprintf(f, "sid=%s\n", sid ? sid : "");
 		fprintf(f, "track=%d\n", track_number);
 		fclose(f);
 		if (rename(tags_tmp, tags) != 0) {

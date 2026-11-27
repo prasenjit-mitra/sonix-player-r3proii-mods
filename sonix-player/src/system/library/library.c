@@ -95,7 +95,8 @@ static const char *const SCHEMA[] = {
 	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
 	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
 
-	// Also local: the stars given to a track, 1 to 5, and when. Keyed by path
+	// Also local: the stars given to a track, in half stars -- 1 is half a star,
+	// 10 is five -- and when. Keyed by path
 	// and kept apart from MEDIA_TABLE for the same reason as the two above. A
 	// track with no stars has no row.
 	"CREATE TABLE IF NOT EXISTS RATINGS(path TEXT PRIMARY KEY, stars INT NOT NULL, rated_at INT)",
@@ -349,7 +350,7 @@ static pthread_mutex_t db_lock = PTHREAD_MUTEX_INITIALIZER;
 #define RATED_IN_INDEX "EXISTS(SELECT 1 FROM MEDIA_TABLE m WHERE m.path = RATINGS.path)"
 #define RATED_NAME "(SELECT m.name FROM MEDIA_TABLE m WHERE m.path = RATINGS.path LIMIT 1)"
 #define RATED_ARTIST "(SELECT m.artist FROM MEDIA_TABLE m WHERE m.path = RATINGS.path LIMIT 1)"
-#define RATED_WHERE "stars >= 4 AND " RATED_IN_INDEX
+#define RATED_WHERE "stars >= 8 AND " RATED_IN_INDEX // four stars and up
 #define RATED_ORDER "stars DESC, rated_at DESC, rowid"
 #define RECENT_WHERE "last_played IS NOT NULL AND " PLAYS_IN_INDEX
 #define RECENT_ORDER "last_played DESC, rowid DESC"
@@ -2779,11 +2780,11 @@ int library_track_rating(const char *path) {
 		sqlite3_finalize(stmt);
 	}
 	pthread_mutex_unlock(&db_lock);
-	return stars < 0 ? 0 : stars > 5 ? 5 : stars;
+	return stars < 0 ? 0 : stars > LIBRARY_RATING_MAX ? LIBRARY_RATING_MAX : stars;
 }
 
 bool library_set_track_rating(const char *path, int stars) {
-	if (!path || !path[0] || stars < 0 || stars > 5) {
+	if (!path || !path[0] || stars < 0 || stars > LIBRARY_RATING_MAX) {
 		return false;
 	}
 	bool ok = false;

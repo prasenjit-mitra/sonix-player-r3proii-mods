@@ -1,6 +1,7 @@
 // A client for a Subsonic server (Navidrome) -- see subsonic.h.
 #include "subsonic.h"
 
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -261,6 +262,7 @@ static void read_track(const json_doc_t *doc, int obj, subsonic_track_t *t) {
 	t->hires = t->bit_depth > 16 || t->sample_rate > 48000;
 	t->streamable = t->sid[0] != '\0';
 	t->starred = json_get(doc, obj, "starred") >= 0;
+	subsonic_note_starred(t->sid, t->starred);
 	if (!t->title[0]) {
 		snprintf(t->title, sizeof(t->title), "%s", t->sid);
 	}
@@ -611,7 +613,65 @@ bool subsonic_star_track(const char *track_sid, bool starred) {
 	char params[3 * SUBSONIC_ID_MAX + 8];
 	http_url_encode(track_sid ? track_sid : "", id_enc, sizeof(id_enc));
 	snprintf(params, sizeof(params), "id=%s", id_enc);
-	return simple_call(starred ? "star" : "unstar", params);
+	bool ok = simple_call(starred ? "star" : "unstar", params);
+	if (ok) {
+		subsonic_note_starred(track_sid, starred);
+	}
+	return ok;
+}
+
+// What is known of the tracks' stars: every track a list brought back, and
+// every star given since. An open-addressed table by the track's hash -- a
+// few hundred tracks is a long session -- where a full neighbourhood simply
+// overwrites its first slot.
+#define STARRED_SLOTS 512
+#define STARRED_PROBE 8
+static struct {
+	char sid[SUBSONIC_ID_MAX];
+	bool starred;
+} starred_known[STARRED_SLOTS];
+static pthread_mutex_t starred_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void subsonic_note_starred(const char *sid, bool starred) {
+	if (!sid || !sid[0]) {
+		return;
+	}
+	unsigned base = (unsigned)subsonic_cache_id(sid) % STARRED_SLOTS;
+	pthread_mutex_lock(&starred_lock);
+	int slot = -1;
+	for (int i = 0; i < STARRED_PROBE; i++) {
+		unsigned at = (base + i) % STARRED_SLOTS;
+		if (strcmp(starred_known[at].sid, sid) == 0 || !starred_known[at].sid[0]) {
+			slot = (int)at;
+			break;
+		}
+	}
+	if (slot < 0) {
+		slot = (int)base;
+	}
+	snprintf(starred_known[slot].sid, sizeof(starred_known[slot].sid), "%s", sid);
+	starred_known[slot].starred = starred;
+	pthread_mutex_unlock(&starred_lock);
+}
+
+bool subsonic_starred_known(const char *sid, bool *starred) {
+	if (!sid || !sid[0]) {
+		return false;
+	}
+	unsigned base = (unsigned)subsonic_cache_id(sid) % STARRED_SLOTS;
+	bool found = false;
+	pthread_mutex_lock(&starred_lock);
+	for (int i = 0; i < STARRED_PROBE && !found; i++) {
+		unsigned at = (base + i) % STARRED_SLOTS;
+		if (strcmp(starred_known[at].sid, sid) == 0) {
+			found = true;
+			if (starred) {
+				*starred = starred_known[at].starred;
+			}
+		}
+	}
+	pthread_mutex_unlock(&starred_lock);
+	return found;
 }
 
 bool subsonic_star_album(const char *album_id, bool starred) {

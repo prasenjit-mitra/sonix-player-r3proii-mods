@@ -252,7 +252,7 @@ typedef enum {
 	// The smart lists. Tracks, like Most played; handles only.
 	LIBRARY_LIST_RECENTLY_ADDED,  // the newest files on the card, the last 100
 	LIBRARY_LIST_RECENTLY_PLAYED, // the last 100 played, the latest first
-	LIBRARY_LIST_TOP_RATED,		  // rated four stars or five, the best first
+	LIBRARY_LIST_TOP_RATED,		  // rated four stars or more, the best first
 	LIBRARY_LIST_NEVER_PLAYED,	  // not counted once yet, the newest first
 } library_list_t;
 
@@ -261,9 +261,10 @@ static inline bool library_list_is_smart(library_list_t kind) {
 		   kind == LIBRARY_LIST_TOP_RATED || kind == LIBRARY_LIST_NEVER_PLAYED;
 }
 
-// A track's stars, 0 (none) to 5, kept in the index by path like the play
-// counts, so a rescan keeps them. 0 clears it. False when it could not be
-// written.
+// A track's rating in half stars, 0 (none) to LIBRARY_RATING_MAX (five
+// stars), kept in the index by path like the play counts, so a rescan keeps
+// it. 0 clears it. False when it could not be written.
+#define LIBRARY_RATING_MAX 10
 int library_track_rating(const char *path);
 bool library_set_track_rating(const char *path, int stars);
 

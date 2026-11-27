@@ -425,6 +425,8 @@ COLOR_ICONS = [
     ("smart-rated.png", "menu_smart_rated", SECTION_ICON_SIZE),
     ("smart-never.png", "menu_smart_never", SECTION_ICON_SIZE),
     ("navidrome.png", "menu_navidrome", SECTION_ICON_SIZE),
+    ("view-grid.png", "view_grid", 34),  # Albums: show as a grid of covers
+    ("view-list.png", "view_list", 34),  # ...and back to the list
     ("streaming.png", "menu_streaming", MAIN_MENU_ICON_SIZE),
     ("wireless.png", "menu_wireless", MAIN_MENU_ICON_SIZE),
     # The Wireless section's own grid.

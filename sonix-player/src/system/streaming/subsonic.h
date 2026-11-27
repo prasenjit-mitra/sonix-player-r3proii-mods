@@ -123,6 +123,12 @@ bool subsonic_scrobble(const char *track_sid, bool submission);
 bool subsonic_star_track(const char *track_sid, bool starred);
 bool subsonic_star_album(const char *album_id, bool starred);
 
+// Whether a track is starred on the server, as far as this session knows: from
+// the lists it came in, and the stars given since. False when nothing is known.
+// Any thread.
+bool subsonic_starred_known(const char *sid, bool *starred);
+void subsonic_note_starred(const char *sid, bool starred);
+
 // The cache's number for a server id (see subsonic_track_t.id).
 long subsonic_cache_id(const char *sid);
 
