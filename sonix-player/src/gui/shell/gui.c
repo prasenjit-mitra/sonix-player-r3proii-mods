@@ -46,6 +46,7 @@
 #include "src/gui/library/imageview.h"
 #include "src/gui/library/textview.h"
 #include "src/gui/shell/morepage.h"
+#include "src/gui/library/smartlists.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/nowplaying/trackmenu.h"
 #include "src/gui/library/music.h"
@@ -629,6 +630,7 @@ void gui_init(gui_config_t *cfg) {
 	dlna_screen = lv_obj_create(NULL);
 	sonixlink_screen = lv_obj_create(NULL);
 	morepage_screen = lv_obj_create(NULL);
+	smartlists_screen = lv_obj_create(NULL);
 	filespage_screen = lv_obj_create(NULL);
 	textview_screen = lv_obj_create(NULL);
 	imageview_screen = lv_obj_create(NULL);
@@ -691,6 +693,7 @@ void gui_init(gui_config_t *cfg) {
 	ebooksettings_init(cfg); // likewise: the other corner button opens this
 	ebookpage_init(cfg);
 	morepage_init(cfg);
+	smartlists_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture
 	filespage_init(cfg);

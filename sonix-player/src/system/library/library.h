@@ -249,7 +249,23 @@ typedef enum {
 	// The tracks played most, most plays first: those still in the index that
 	// library_note_play() has counted. Handles only.
 	LIBRARY_LIST_MOST_PLAYED,
+	// The smart lists. Tracks, like Most played; handles only.
+	LIBRARY_LIST_RECENTLY_ADDED,  // the newest files on the card, the last 100
+	LIBRARY_LIST_RECENTLY_PLAYED, // the last 100 played, the latest first
+	LIBRARY_LIST_TOP_RATED,		  // rated four stars or five, the best first
+	LIBRARY_LIST_NEVER_PLAYED,	  // not counted once yet, the newest first
 } library_list_t;
+
+static inline bool library_list_is_smart(library_list_t kind) {
+	return kind == LIBRARY_LIST_RECENTLY_ADDED || kind == LIBRARY_LIST_RECENTLY_PLAYED ||
+		   kind == LIBRARY_LIST_TOP_RATED || kind == LIBRARY_LIST_NEVER_PLAYED;
+}
+
+// A track's stars, 0 (none) to 5, kept in the index by path like the play
+// counts, so a rescan keeps them. 0 clears it. False when it could not be
+// written.
+int library_track_rating(const char *path);
+bool library_set_track_rating(const char *path, int stars);
 
 // Fills `out` with up to `max` names, in the collation's order (see above).
 // Returns how many were written.

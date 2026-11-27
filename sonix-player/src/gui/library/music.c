@@ -8,6 +8,7 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/nowplaying/coverflow.h"
+#include "src/gui/library/smartlists.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -78,6 +79,7 @@ static const struct {
 	[MUSIC_TILE_PLAYLISTS] = {"playlists", {"playlists", &icon_menu_playlist, NULL, open_playlists}},
 	[MUSIC_TILE_BROWSE] = {"browse", {"music_browse", &icon_menu_explorer, NULL, open_browse}},
 	[MUSIC_TILE_COVERFLOW] = {"coverflow", {"cover_flow", &icon_menu_coverflow, NULL, open_coverflow}},
+	[MUSIC_TILE_SMART] = {"smart", {"smart_playlists", &icon_menu_smart, NULL, smartlists_open}},
 };
 
 static music_tile_t in_use[MUSIC_TILE_COUNT];

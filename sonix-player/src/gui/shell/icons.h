@@ -266,5 +266,10 @@ extern const lv_image_dsc_t icon_qobuz_badge;
 extern const lv_image_dsc_t icon_tidal_badge;
 extern const lv_image_dsc_t icon_podcast_badge;
 extern const lv_image_dsc_t icon_menu_coverflow;
+extern const lv_image_dsc_t icon_menu_smart;
+extern const lv_image_dsc_t icon_menu_smart_added;
+extern const lv_image_dsc_t icon_menu_smart_played;
+extern const lv_image_dsc_t icon_menu_smart_rated;
+extern const lv_image_dsc_t icon_menu_smart_never;
 
 #endif // ICONS_H

@@ -419,6 +419,11 @@ COLOR_ICONS = [
     ("explorer.png", "menu_explorer", SECTION_ICON_SIZE),
     ("playlist.png", "menu_playlist", SECTION_ICON_SIZE),
     ("coverflow.png", "menu_coverflow", SECTION_ICON_SIZE),
+    ("smart.png", "menu_smart", SECTION_ICON_SIZE),
+    ("smart-added.png", "menu_smart_added", SECTION_ICON_SIZE),
+    ("smart-played.png", "menu_smart_played", SECTION_ICON_SIZE),
+    ("smart-rated.png", "menu_smart_rated", SECTION_ICON_SIZE),
+    ("smart-never.png", "menu_smart_never", SECTION_ICON_SIZE),
     ("streaming.png", "menu_streaming", MAIN_MENU_ICON_SIZE),
     ("wireless.png", "menu_wireless", MAIN_MENU_ICON_SIZE),
     # The Wireless section's own grid.

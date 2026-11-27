@@ -27,6 +27,7 @@ typedef enum {
 	// Added after the others, so a saved order that predates it puts it at the
 	// end of the page rather than moving anything the user arranged.
 	MUSIC_TILE_COVERFLOW,
+	MUSIC_TILE_SMART, // Smart playlists (smartlists.h)
 	MUSIC_TILE_COUNT,
 } music_tile_t;
 

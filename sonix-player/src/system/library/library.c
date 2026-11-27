@@ -95,6 +95,11 @@ static const char *const SCHEMA[] = {
 	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
 	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
 
+	// Also local: the stars given to a track, 1 to 5, and when. Keyed by path
+	// and kept apart from MEDIA_TABLE for the same reason as the two above. A
+	// track with no stars has no row.
+	"CREATE TABLE IF NOT EXISTS RATINGS(path TEXT PRIMARY KEY, stars INT NOT NULL, rated_at INT)",
+
 	// Also local: every track the queue has played, one row each time, in the
 	// order it happened (the queue page's History). The title and artist are
 	// written down with the row, so a rescan, or the file going, does not take
@@ -337,6 +342,21 @@ static pthread_mutex_t db_lock = PTHREAD_MUTEX_INITIALIZER;
 // index's, which is the only place they are kept.
 #define PLAYS_IN_INDEX "EXISTS(SELECT 1 FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path)"
 #define PLAYS_ORDER "plays DESC, last_played DESC, rowid"
+
+// The smart lists (library.h). Recently played reads PLAY_COUNTS like Most
+// played, Top rated reads RATINGS, and the other two read MEDIA_TABLE.
+#define SMART_RECENT_MAX 100
+#define RATED_IN_INDEX "EXISTS(SELECT 1 FROM MEDIA_TABLE m WHERE m.path = RATINGS.path)"
+#define RATED_NAME "(SELECT m.name FROM MEDIA_TABLE m WHERE m.path = RATINGS.path LIMIT 1)"
+#define RATED_ARTIST "(SELECT m.artist FROM MEDIA_TABLE m WHERE m.path = RATINGS.path LIMIT 1)"
+#define RATED_WHERE "stars >= 4 AND " RATED_IN_INDEX
+#define RATED_ORDER "stars DESC, rated_at DESC, rowid"
+#define RECENT_WHERE "last_played IS NOT NULL AND " PLAYS_IN_INDEX
+#define RECENT_ORDER "last_played DESC, rowid DESC"
+#define NEVER_WHERE "NOT EXISTS(SELECT 1 FROM PLAY_COUNTS p WHERE p.path = MEDIA_TABLE.path)"
+#define ADDED_ORDER "ctime DESC, rowid DESC"
+static void smart_sql(char *sql, size_t size, library_list_t kind, bool unused);
+static void smart_handle_sql(char *sql, size_t size, const char *select, library_list_t kind);
 #define PLAYS_NAME "(SELECT m.name FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
 #define PLAYS_ARTIST "(SELECT m.artist FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
 
@@ -1298,7 +1318,7 @@ static bool list_uses_sortkey(library_list_t kind) {
 	// Favourites run by when they were starred and a playlist by the order it
 	// was built, so neither has a sort key to read.
 	return sortkeys_ready && kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST &&
-		   kind != LIBRARY_LIST_MOST_PLAYED;
+		   kind != LIBRARY_LIST_MOST_PLAYED && !library_list_is_smart(kind);
 }
 
 static void next_mount_serial(void);
@@ -1468,7 +1488,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY",
+	"PLAY_HISTORY",			"RATINGS",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -2515,6 +2535,8 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 	} else if (kind == LIBRARY_LIST_MOST_PLAYED) {
 		snprintf(sql, sizeof(sql), "SELECT " PLAYS_NAME ", path, " PLAYS_ARTIST " FROM PLAY_COUNTS WHERE " PLAYS_IN_INDEX
 								   " ORDER BY " PLAYS_ORDER);
+	} else if (library_list_is_smart(kind)) {
+		smart_sql(sql, sizeof(sql), kind, false);
 	} else if (kind == LIBRARY_LIST_TRACKS) {
 		char order_sql[256];
 		track_order_sql(order_sql, sizeof(order_sql), order, col && value && filter == LIBRARY_FILTER_ALBUM, by_name);
@@ -2692,6 +2714,99 @@ static bool search_pattern(const char *query, char *out, size_t size) {
 	return true;
 }
 
+// The smart lists' queries. smart_sql() is the whole rows for the short walks
+// (name, path, artist); smart_handle_sql() is the same set and order with the
+// handle's own columns.
+static void smart_sql(char *sql, size_t size, library_list_t kind, bool unused) {
+	(void)unused;
+	switch (kind) {
+	case LIBRARY_LIST_RECENTLY_ADDED:
+		snprintf(sql, size, "SELECT name, path, artist FROM MEDIA_TABLE ORDER BY " ADDED_ORDER " LIMIT %d",
+				 SMART_RECENT_MAX);
+		break;
+	case LIBRARY_LIST_RECENTLY_PLAYED:
+		snprintf(sql, size,
+				 "SELECT " PLAYS_NAME ", path, " PLAYS_ARTIST " FROM PLAY_COUNTS WHERE " RECENT_WHERE
+				 " ORDER BY " RECENT_ORDER " LIMIT %d",
+				 SMART_RECENT_MAX);
+		break;
+	case LIBRARY_LIST_TOP_RATED:
+		snprintf(sql, size,
+				 "SELECT " RATED_NAME ", path, " RATED_ARTIST " FROM RATINGS WHERE " RATED_WHERE " ORDER BY " RATED_ORDER);
+		break;
+	case LIBRARY_LIST_NEVER_PLAYED:
+		snprintf(sql, size, "SELECT name, path, artist FROM MEDIA_TABLE WHERE " NEVER_WHERE " ORDER BY " ADDED_ORDER);
+		break;
+	default:
+		sql[0] = '\0';
+		break;
+	}
+}
+
+static void smart_handle_sql(char *sql, size_t size, const char *select, library_list_t kind) {
+	switch (kind) {
+	case LIBRARY_LIST_RECENTLY_ADDED:
+		snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE ORDER BY " ADDED_ORDER " LIMIT %d", select, SMART_RECENT_MAX);
+		break;
+	case LIBRARY_LIST_RECENTLY_PLAYED:
+		snprintf(sql, size, "SELECT %s FROM PLAY_COUNTS WHERE " RECENT_WHERE " ORDER BY " RECENT_ORDER " LIMIT %d",
+				 select, SMART_RECENT_MAX);
+		break;
+	case LIBRARY_LIST_TOP_RATED:
+		snprintf(sql, size, "SELECT %s FROM RATINGS WHERE " RATED_WHERE " ORDER BY " RATED_ORDER, select);
+		break;
+	case LIBRARY_LIST_NEVER_PLAYED:
+		snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE WHERE " NEVER_WHERE " ORDER BY " ADDED_ORDER, select);
+		break;
+	default:
+		sql[0] = '\0';
+		break;
+	}
+}
+
+int library_track_rating(const char *path) {
+	if (!path || !path[0]) {
+		return 0;
+	}
+	int stars = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT stars FROM RATINGS WHERE path=?1", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			stars = sqlite3_column_int(stmt, 0);
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return stars < 0 ? 0 : stars > 5 ? 5 : stars;
+}
+
+bool library_set_track_rating(const char *path, int stars) {
+	if (!path || !path[0] || stars < 0 || stars > 5) {
+		return false;
+	}
+	bool ok = false;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	const char *sql = stars == 0 ? "DELETE FROM RATINGS WHERE path=?1"
+								 : "INSERT INTO RATINGS(path, stars, rated_at) VALUES(?1, ?2, strftime('%s','now'))"
+								   " ON CONFLICT(path) DO UPDATE SET stars=excluded.stars, rated_at=excluded.rated_at";
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (stars > 0) {
+			sqlite3_bind_int(stmt, 2, stars);
+		}
+		ok = sqlite3_step(stmt) == SQLITE_DONE;
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	if (!ok) {
+		fprintf(stderr, "library: could not set the rating of %s\n", path);
+	}
+	return ok;
+}
+
 static void list_sql(char *sql, size_t size, const char *select, library_list_t kind, library_filter_t filter,
 					 const char *value, library_order_t order) {
 	const char *col = filter_column(filter);
@@ -2731,6 +2846,10 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 		return;
 	}
 
+	if (library_list_is_smart(kind)) {
+		smart_handle_sql(sql, size, select, kind);
+		return;
+	}
 	if (kind == LIBRARY_LIST_MOST_PLAYED) {
 		snprintf(sql, size, "SELECT %s FROM PLAY_COUNTS WHERE " PLAYS_IN_INDEX " ORDER BY " PLAYS_ORDER, select);
 		return;
@@ -2918,7 +3037,13 @@ static const char *row_by_id_sql(library_list_t kind, const char *value, char *o
 	case LIBRARY_LIST_FAVOURITES:
 		return "SELECT " FAV_NAME ", path, " FAV_ARTIST " FROM FAVOURITES WHERE rowid=?";
 	case LIBRARY_LIST_MOST_PLAYED:
+	case LIBRARY_LIST_RECENTLY_PLAYED:
 		return "SELECT " PLAYS_NAME ", path, " PLAYS_ARTIST " FROM PLAY_COUNTS WHERE rowid=?";
+	case LIBRARY_LIST_TOP_RATED:
+		return "SELECT " RATED_NAME ", path, " RATED_ARTIST " FROM RATINGS WHERE rowid=?";
+	case LIBRARY_LIST_RECENTLY_ADDED:
+	case LIBRARY_LIST_NEVER_PLAYED:
+		return "SELECT name, path, artist FROM MEDIA_TABLE WHERE rowid=?";
 	default:
 		return NULL;
 	}
@@ -2938,6 +3063,8 @@ static const char *name_column(library_list_t kind) {
 	case LIBRARY_LIST_GENRES:
 		return "genre";
 	case LIBRARY_LIST_MOST_PLAYED:
+	case LIBRARY_LIST_RECENTLY_PLAYED:
+	case LIBRARY_LIST_TOP_RATED:
 		// No name of its own: the table holds the path, and the list is not
 		// filed by letter anyway.
 		return "path";
@@ -3081,7 +3208,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 		// album by disc position, an artist's records by album -- three lists
 		// whose order has nothing to do with the alphabet.
 		bool by_name = kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
-					   kind != LIBRARY_LIST_MOST_PLAYED &&
+					   kind != LIBRARY_LIST_MOST_PLAYED && !library_list_is_smart(kind) &&
 					   order != LIBRARY_ORDER_ALBUM && order != LIBRARY_ORDER_ADDED && order != LIBRARY_ORDER_YEAR &&
 					   order != LIBRARY_ORDER_YEAR_DESC &&
 					   !(kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM);
@@ -3273,6 +3400,8 @@ int library_index_find_path(const library_index_t *ix, const char *path) {
 	} else {
 		const char *table = ix->kind == LIBRARY_LIST_FAVOURITES	 ? "FAVOURITES"
 							: ix->kind == LIBRARY_LIST_MOST_PLAYED ? "PLAY_COUNTS"
+							: ix->kind == LIBRARY_LIST_RECENTLY_PLAYED ? "PLAY_COUNTS"
+							: ix->kind == LIBRARY_LIST_TOP_RATED ? "RATINGS"
 																   : "MEDIA_TABLE";
 		snprintf(sql, sizeof(sql), "SELECT rowid FROM %s WHERE path = ?", table);
 	}

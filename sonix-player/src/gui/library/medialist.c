@@ -23,6 +23,7 @@
 #include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/nowplaying/trackmenu.h"
+#include "src/gui/nowplaying/ratingcard.h"
 #include "src/system/core/config.h"
 #include "src/system/core/utils.h"
 #include "src/system/playback/device_state.h"
@@ -1111,7 +1112,7 @@ static bool panel_shows_artist(const panel_t *p) {
 	if (!show_artist || p->from_paths) {
 		return false;
 	}
-	if ((p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_NONE) || p->kind == LIBRARY_LIST_MOST_PLAYED) {
+	if ((p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_NONE) || (p->kind == LIBRARY_LIST_MOST_PLAYED || library_list_is_smart(p->kind))) {
 		return (artist_lists & MEDIALIST_ARTIST_TRACKS) != 0;
 	}
 	if ((p->kind == LIBRARY_LIST_ALBUMS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_YEAR)) ||
@@ -1173,7 +1174,7 @@ static bool panel_selectable(const panel_t *p) {
 	}
 	return p->kind == LIBRARY_LIST_TRACKS || p->kind == LIBRARY_LIST_ALBUMS || p->kind == LIBRARY_LIST_ARTISTS ||
 		   p->kind == LIBRARY_LIST_ALBUM_ARTISTS || p->kind == LIBRARY_LIST_PLAYLIST ||
-		   p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_MOST_PLAYED;
+		   p->kind == LIBRARY_LIST_FAVOURITES || (p->kind == LIBRARY_LIST_MOST_PLAYED || library_list_is_smart(p->kind));
 }
 
 // What a row stands for in the selection: its position on a playlist, which
@@ -3188,7 +3189,7 @@ static library_index_t *menu_tracks_open(panel_t *p) {
 
 	library_index_t *ix = NULL;
 	if (p->kind == LIBRARY_LIST_TRACKS || p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_PLAYLIST ||
-		p->kind == LIBRARY_LIST_MOST_PLAYED) {
+		(p->kind == LIBRARY_LIST_MOST_PLAYED || library_list_is_smart(p->kind))) {
 		ix = library_index_clone(p->ix);
 	} else if (p->kind == LIBRARY_LIST_ALBUMS) {
 		ix = library_index_open(LIBRARY_LIST_TRACKS, p->filter, p->filter_value[0] ? p->filter_value : NULL,
@@ -3535,6 +3536,12 @@ static void menu_queue_action(void *user) {
 	}
 }
 
+// The track's stars (ratingcard.h).
+static void menu_rate_action(void *user) {
+	(void)user;
+	ratingcard_open(menu_path, menu_name);
+}
+
 static void menu_details_action(void *user) {
 	(void)user;
 	if (menu_path[0]) {
@@ -3590,7 +3597,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[5];
+	popover_item_t items[6];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
@@ -3615,6 +3622,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		items[n++] = (popover_item_t){"show_album", menu_album_action, NULL};
 	}
 
+	items[n++] = (popover_item_t){"rate_track", menu_rate_action, NULL};
 	items[n++] = (popover_item_t){"details", menu_details_action, NULL};
 	popover_show(button, items, n);
 }
@@ -4967,7 +4975,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// last level; an album list narrowed to one artist or genre is the middle
 	// one; everything else is where a walk starts.
 	bool tracks_like = (kind == LIBRARY_LIST_TRACKS || kind == LIBRARY_LIST_FAVOURITES ||
-						kind == LIBRARY_LIST_PLAYLIST || kind == LIBRARY_LIST_MOST_PLAYED);
+						kind == LIBRARY_LIST_PLAYLIST || kind == LIBRARY_LIST_MOST_PLAYED || library_list_is_smart(kind));
 	bool artist_albums =
 		kind == LIBRARY_LIST_ALBUMS && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST ||
 										filter == LIBRARY_FILTER_GENRE || filter == LIBRARY_FILTER_YEAR);
@@ -5025,7 +5033,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// on the name lists, where a row is not a set of tracks.
 	bool want_play = artist_albums || (kind == LIBRARY_LIST_ALBUMS && filter == LIBRARY_FILTER_NONE) ||
 					 kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_PLAYLIST ||
-					 kind == LIBRARY_LIST_MOST_PLAYED ||
+					 kind == LIBRARY_LIST_MOST_PLAYED || library_list_is_smart(kind) ||
 					 (kind == LIBRARY_LIST_TRACKS &&
 					  (filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_ARTIST ||
 					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_ALBUM));
@@ -5104,8 +5112,15 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// wrapped inside the page, since a translation can run wider than the
 	// screen; the usual one keeps the width of its own lines.
 	bool most_played = kind == LIBRARY_LIST_MOST_PLAYED;
-	lv_label_set_text(p->empty, tr(most_played ? "medialist_most_played_empty" : "library_empty_note"));
-	lv_obj_set_width(p->empty, most_played ? lv_pct(90) : LV_SIZE_CONTENT);
+	const char *empty_note = most_played							? "medialist_most_played_empty"
+							 : kind == LIBRARY_LIST_RECENTLY_PLAYED ? "smart_recent_empty"
+							 : kind == LIBRARY_LIST_TOP_RATED		? "smart_rated_empty"
+							 : kind == LIBRARY_LIST_NEVER_PLAYED	? "smart_never_empty"
+																	: "library_empty_note";
+	bool own_note = most_played || kind == LIBRARY_LIST_RECENTLY_PLAYED || kind == LIBRARY_LIST_TOP_RATED ||
+					kind == LIBRARY_LIST_NEVER_PLAYED;
+	lv_label_set_text(p->empty, tr(empty_note));
+	lv_obj_set_width(p->empty, own_note ? lv_pct(90) : LV_SIZE_CONTENT);
 
 	p->from_paths = false;
 	p->list_order = order;
