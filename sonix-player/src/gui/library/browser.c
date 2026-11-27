@@ -24,6 +24,8 @@
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
+#include "src/gui/shell/azindex.h"
+#include "src/system/core/config.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/library/cue.h"
@@ -107,6 +109,14 @@ static char root_path[512];
 static lv_obj_t *root_button;
 static lv_obj_t *shuffle_button;
 static char current_path[512];
+
+// The letters down the right edge (azindex.h), as on the library's lists.
+static azindex_t *browser_az;
+
+// Where the browser was left, kept in the config ([browser] dir, scroll) so it
+// opens there again after a restart. restore_scroll is the saved scroll,
+// waiting for the first time the page is shown; -1 once used.
+static int restore_scroll = -1;
 
 static lv_obj_t *title_label;
 static gui_config_t *config;
@@ -445,10 +455,25 @@ static void window_update(void) {
 	}
 }
 
+// The scroll, remembered whenever the list comes to rest -- only when it has
+// moved by more than a row, so a nudge does not rewrite the config.
+static void list_scroll_end_cb(lv_event_t *e) {
+	(void)e;
+	int y = (int)lv_obj_get_scroll_y(file_list);
+	int saved = (int)config_get_int("browser", "scroll", 0);
+	if (y - saved > ROW_PITCH || saved - y > ROW_PITCH || (y == 0 && saved != 0)) {
+		config_set_int("browser", "scroll", y);
+		config_save();
+	}
+}
+
 static void list_scroll_cb(lv_event_t *e) {
 	(void)e;
 
 	window_update();
+	if (browser_az) {
+		azindex_flash(browser_az);
+	}
 
 	if (thumb_timer) {
 		lv_timer_resume(thumb_timer);
@@ -881,6 +906,10 @@ static void sel_close_cb(lv_event_t *e) {
 static void screen_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	selection_stop();
+	// Remembered for the next start.
+	config_set("browser", "dir", current_path);
+	config_set_int("browser", "scroll", (int)lv_obj_get_scroll_y(file_list));
+	config_save();
 }
 
 static void entry_clicked_cb(lv_event_t *e) {
@@ -1009,7 +1038,12 @@ void browser_open_dir_public(const char *path) { browser_open_dir(path); }
 
 void browser_refresh(void) {
 	if (current_path[0]) {
+		// Back where it was, not at the top: the folder is read again (the
+		// card may have changed), and the scroll is put back over it.
+		int keep = restore_scroll >= 0 ? restore_scroll : (int)lv_obj_get_scroll_y(file_list);
+		restore_scroll = -1;
 		browser_open_dir(current_path);
+		pending_scroll = keep;
 	}
 }
 
@@ -1483,6 +1517,37 @@ static void adopt_listing(void) {
 	}
 	lv_obj_scroll_to_y(file_list, target_scroll, LV_ANIM_OFF);
 
+	// Where each letter starts. Folders come before files, so a letter can
+	// start twice; the strip takes the first.
+	if (browser_az) {
+		int first[LIBRARY_INDEX_BUCKETS];
+		for (int i = 0; i < LIBRARY_INDEX_BUCKETS; i++) {
+			first[i] = -1;
+		}
+		for (size_t i = 0; i < shown.count; i++) {
+			int bucket = library_index_slot(library_index_letter(entry_name(i)));
+			if (bucket >= 0 && bucket < LIBRARY_INDEX_BUCKETS && first[bucket] < 0) {
+				first[bucket] = (int)i;
+			}
+		}
+		azindex_set_rows(browser_az, failed ? NULL : first, (int)shown.count, false);
+	}
+
+	// Each folder opened is remembered straight away, not only when the page
+	// is left: the player is usually switched off from wherever it is.
+	if (!failed && strcmp(config_get("browser", "dir", ""), current_path) != 0) {
+		config_set("browser", "dir", current_path);
+		config_set_int("browser", "scroll", target_scroll);
+		config_save();
+	}
+
+	if (failed && strcmp(current_path, root_path) != 0 && lv_screen_active() == browser_screen) {
+		// A remembered folder that is not there any more: start from the top.
+		// Only with the page in front of the user -- read at startup, the card
+		// may simply not be there yet, and the folder is worth keeping.
+		browser_open_dir(root_path);
+		return;
+	}
 	if (failed) {
 		set_message("browser_open_failed");
 	} else if (shown.count == 0) {
@@ -1671,6 +1736,7 @@ void browser_init(gui_config_t *cfg) {
 	lv_obj_set_flex_grow(file_list, 1);
 	lv_obj_set_scroll_dir(file_list, LV_DIR_VER);
 	lv_obj_add_event_cb(file_list, list_scroll_cb, LV_EVENT_SCROLL, NULL);
+	lv_obj_add_event_cb(file_list, list_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
 
 	// As tall as the entire list. This is what gives the viewport something to
 	// scroll over; the rows inside it are the only widgets that exist.
@@ -1701,5 +1767,16 @@ void browser_init(gui_config_t *cfg) {
 	thumb_timer = lv_timer_create(thumb_timer_cb, THUMB_TICK_PERIOD_MS, NULL);
 	lv_timer_pause(thumb_timer);
 
-	browser_open_dir(root_path);
+	browser_az = azindex_create(browser_screen, cfg, file_list, ROW_PITCH, window_update);
+
+	// The folder it was left in, if it is still on this card.
+	const char *saved = config_get("browser", "dir", "");
+	size_t root_len = strlen(root_path);
+	if (saved && saved[0] && strncmp(saved, root_path, root_len) == 0 &&
+		(saved[root_len] == '\0' || saved[root_len] == '/' || root_path[root_len - 1] == '/')) {
+		restore_scroll = (int)config_get_int("browser", "scroll", 0);
+		browser_open_dir(saved);
+	} else {
+		browser_open_dir(root_path);
+	}
 }
