@@ -201,6 +201,10 @@ static lv_obj_t *viewport;
 static lv_obj_t *bar_hit;
 static lv_obj_t *title_label;
 static lv_obj_t *sub_label;
+// Under the artist: "12 tracks · 48 min", filled once the row has come to rest
+// on an album (a database lookup per album flicked past would be wasted).
+static lv_obj_t *info_label;
+static int info_item = -1;
 static lv_obj_t *empty_label;
 
 // The back of the cover: the track list a tap on the middle cover turns it
@@ -804,6 +808,24 @@ static void update_labels(void) {
 	library_album_title(album ? album->name : "", shown, sizeof(shown));
 	scrolltext_set(title_label, shown);
 	scrolltext_set(sub_label, album ? album->artist : "");
+	if (info_item != base) {
+		scrolltext_set(info_label, ""); // until the row settles on it
+	}
+}
+
+// The middle album's length, looked up once the row is still on it.
+static void update_info(void) {
+	if (info_item == base || base < 0 || base >= album_count || !info_label) {
+		return;
+	}
+	info_item = base;
+	const cf_row_t *album = album_at(base);
+	library_album_info_t info;
+	char summary[96] = "";
+	if (album && library_album_info(album->name, &info)) {
+		library_album_summary(&info, summary, sizeof(summary));
+	}
+	scrolltext_set(info_label, summary);
 }
 
 static void layout_update(void) {
@@ -985,6 +1007,7 @@ static void pump_cb(lv_timer_t *timer) {
 	bool settled = settled_now();
 	if (settled && !flipped && !flipping) {
 		shortcut_centre();
+		update_info();
 	}
 	if (relayout_wanted && !animating && !flipped && !flipping) {
 		layout_update(); // an animation lays out every frame
@@ -1736,6 +1759,7 @@ static bool sheet_prepare(void) {
 
 	pos = (int32_t)at * CF_ONE;
 	label_item = -1;
+	info_item = -1;
 	warp_budget = CF_WARP_PX_PER_FRAME;
 	budget_tick = lv_tick_get();
 	memset(&in, 0, sizeof(in));
@@ -1749,6 +1773,7 @@ static bool sheet_prepare(void) {
 	if (album_count <= 0) {
 		scrolltext_set(title_label, "");
 		scrolltext_set(sub_label, "");
+		scrolltext_set(info_label, "");
 	}
 	pump_kick();
 
@@ -2184,6 +2209,7 @@ static void refresh_theme(void) {
 		return;
 	}
 	label_item = -1;
+	info_item = -1;
 	slots_reset(base);
 	layout_update();
 	update_labels();
@@ -2279,6 +2305,8 @@ void coverflow_init(gui_config_t *cfg) {
 	lv_obj_set_y(title_label, label_y);
 	sub_label = make_label(&font_ui_18, &theme_style_text_dim);
 	lv_obj_set_y(sub_label, label_y + title_h);
+	info_label = make_label(&font_ui_18, &theme_style_text_dim);
+	lv_obj_set_y(info_label, label_y + title_h + lv_font_get_line_height(&font_ui_18) + 4);
 
 	empty_label = lv_label_create(sheet);
 	lv_label_set_long_mode(empty_label, LV_LABEL_LONG_WRAP);

@@ -371,12 +371,24 @@ bool library_album_artist(const char *album, char *out, size_t size);
 // its year -- the latest any of its tracks carries, the same year the Albums
 // list sorts it by. Empty strings and a year of 0 for what the tags do not
 // say. False when the album has no tracks. `album` is an album value.
+//
+// And how long it is: its number of tracks and their lengths added up, as the
+// scan stored them (library_track_duration()). `untimed` counts the tracks the
+// scan could not time -- an index from before 1.3.3 has all of them untimed
+// until the next full scan -- and `seconds` leaves them out.
 typedef struct {
 	char artist[256];
 	char genre[128];
 	int year;
+	int tracks;
+	long seconds;
+	int untimed;
 } library_album_info_t;
 bool library_album_info(const char *album, library_album_info_t *out);
+
+// "12 tracks · 48 min" for `info`, in the current language: the count alone
+// when any track is untimed, since a total missing some of them would be wrong.
+void library_album_summary(const library_album_info_t *info, char *out, size_t size);
 
 // The disc and the track number of every track of one album, in the order its
 // track list runs (by disc, then by track number), into disc[] and track[].

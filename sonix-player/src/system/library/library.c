@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "src/system/core/config.h"
+#include "src/system/core/lang.h"
 #include "src/system/db/sqlite3.h"
 #include "src/system/library/cue.h"
 #include "src/system/decode/mp4.h"
@@ -1834,6 +1835,10 @@ bool library_album_info(const char *album, library_album_info_t *out) {
 	if (db && sqlite3_prepare_v2(db,
 								 "SELECT COALESCE(NULLIF(album_artist,''), artist), genre,"
 								 " (SELECT MAX(CASE WHEN year > 0 THEN year END) FROM MEDIA_TABLE WHERE " ALBUM_VALUE_MATCH
+								 "), (SELECT COUNT(*) FROM MEDIA_TABLE WHERE " ALBUM_VALUE_MATCH
+								 "), (SELECT SUM(duration) FROM MEDIA_TABLE WHERE " ALBUM_VALUE_MATCH " AND duration > 0"
+								 "), (SELECT COUNT(*) FROM MEDIA_TABLE WHERE " ALBUM_VALUE_MATCH
+								 " AND (duration IS NULL OR duration <= 0)"
 								 ") FROM MEDIA_TABLE WHERE " ALBUM_VALUE_MATCH " ORDER BY COALESCE(disc,1), dis_id LIMIT 1",
 								 -1, &stmt, NULL) == SQLITE_OK) {
 		sqlite3_bind_text(stmt, 1, album, -1, SQLITE_TRANSIENT);
@@ -1843,12 +1848,41 @@ bool library_album_info(const char *album, library_album_info_t *out) {
 			snprintf(out->artist, sizeof(out->artist), "%s", artist ? (const char *)artist : "");
 			snprintf(out->genre, sizeof(out->genre), "%s", genre ? (const char *)genre : "");
 			out->year = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 2);
+			out->tracks = sqlite3_column_int(stmt, 3);
+			out->seconds = sqlite3_column_type(stmt, 4) == SQLITE_NULL ? 0 : (long)sqlite3_column_int64(stmt, 4);
+			out->untimed = sqlite3_column_int(stmt, 5);
 			found = true;
 		}
 		sqlite3_finalize(stmt);
 	}
 	pthread_mutex_unlock(&db_lock);
 	return found;
+}
+
+void library_album_summary(const library_album_info_t *info, char *out, size_t size) {
+	if (!out || size == 0) {
+		return;
+	}
+	out[0] = '\0';
+	if (!info || info->tracks <= 0) {
+		return;
+	}
+	char count[64];
+	if (info->tracks == 1) {
+		snprintf(count, sizeof(count), "%s", tr("album_tracks_one"));
+	} else {
+		snprintf(count, sizeof(count), tr("album_tracks_many"), info->tracks);
+	}
+	if (info->untimed > 0 || info->seconds <= 0) {
+		snprintf(out, size, "%s", count);
+		return;
+	}
+	long minutes = (info->seconds + 30) / 60;
+	if (minutes >= 60) {
+		snprintf(out, size, "%s \xC2\xB7 %ld h %02ld min", count, minutes / 60, minutes % 60);
+	} else {
+		snprintf(out, size, "%s \xC2\xB7 %ld min", count, minutes < 1 ? 1L : minutes);
+	}
 }
 
 int library_album_places(const char *album, uint16_t *disc, uint16_t *track, int max) {

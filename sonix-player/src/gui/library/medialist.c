@@ -226,6 +226,7 @@ typedef struct {
 typedef struct {
 	lv_obj_t *screen;
 	lv_obj_t *title_label;
+	lv_obj_t *title_sub; // under the heading on an album's page: "12 tracks · 48 min"
 	lv_obj_t *list;	 // the scrollable viewport
 	lv_obj_t *body;	 // fixed-height canvas the rows are placed on
 	lv_obj_t *empty; // "nothing here" message
@@ -3682,6 +3683,19 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_add_event_cb(p->screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, p);
 	p->title_label = settingsrow_title(p->screen, cfg, "");
 
+	// The album's length, in small grey type just under its name, in the gap
+	// between the heading and the rows. Hidden on every other list.
+	p->title_sub = lv_label_create(p->screen);
+	lv_label_set_text(p->title_sub, "");
+	lv_label_set_long_mode(p->title_sub, LV_LABEL_LONG_DOT);
+	lv_obj_add_style(p->title_sub, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(p->title_sub, &font_ui_18, 0);
+	lv_obj_set_width(p->title_sub, lv_obj_get_style_width(p->title_label, LV_PART_MAIN));
+	lv_obj_set_height(p->title_sub, lv_font_get_line_height(&font_ui_18));
+	lv_obj_align_to(p->title_sub, p->title_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, -6);
+	lv_obj_set_clickable(p->title_sub, false);
+	lv_obj_set_hidden(p->title_sub, true);
+
 	int content_top = settingsrow_content_top(cfg);
 	int width = cfg->screen_width - 2 * cfg->padding;
 
@@ -4528,6 +4542,13 @@ static void head_build(panel_t *p) {
 	} else if (info.year > 0) {
 		snprintf(meta, sizeof(meta), "%d", info.year);
 	}
+	// Its length on the same line: "Rock · 2019 · 12 tracks · 48 min".
+	char summary[96];
+	library_album_summary(&info, summary, sizeof(summary));
+	if (summary[0]) {
+		size_t used = strlen(meta);
+		snprintf(meta + used, sizeof(meta) - used, "%s%s", used ? " \xC2\xB7 " : "", summary);
+	}
 	if (meta[0]) {
 		p->head_meta = head_line(p->head, width, meta, &font_ui_20, 1);
 		lv_obj_add_style(p->head_meta, &theme_style_text_dim, 0);
@@ -4702,11 +4723,21 @@ static void album_extras_clear(panel_t *p) {
 // one disc, and the head when the alternative album view is on. The head
 // first, because the headings are placed under it.
 static void album_extras_build(panel_t *p) {
+	if (p->title_sub) {
+		lv_obj_set_hidden(p->title_sub, true);
+	}
 	if (!panel_is_album(p)) {
 		return;
 	}
 	if (album_head) {
 		head_build(p);
+	} else if (p->title_sub) {
+		library_album_info_t info;
+		char summary[96];
+		library_album_info(p->filter_value, &info);
+		library_album_summary(&info, summary, sizeof(summary));
+		lv_label_set_text(p->title_sub, summary);
+		lv_obj_set_hidden(p->title_sub, summary[0] == '\0');
 	}
 	album_places_load(p);
 
