@@ -1,0 +1,129 @@
+#ifndef SUBSONIC_H
+#define SUBSONIC_H
+
+// A client for a Subsonic server -- Navidrome first of all, and anything else
+// that speaks the Subsonic API (Gonic, Airsonic, Ampache, Jellyfin through its
+// plugin): your own library, streamed over the network.
+//
+// Shaped like qobuz.h, so the page that browses it (navidromepage.c) is the
+// Qobuz page's twin: the same lists, the same download-then-play cache
+// (subsoniccache.h), the same prefetching. Everything here BLOCKS on the
+// network and must be called from a worker thread.
+//
+// Sign-in is the Subsonic token scheme: every request carries the user name,
+// a fresh random salt and md5(password + salt), never the password itself. The
+// password is kept in the config (lightly scrambled, not encrypted) because the
+// scheme needs it to make the token.
+
+#include <stdbool.h>
+#include <stddef.h>
+
+// What is asked of the server for playback.
+typedef enum {
+	SUBSONIC_FORMAT_ORIGINAL = 0, // the file as it is on the server (FLAC stays FLAC)
+	SUBSONIC_FORMAT_MP3_320 = 1,  // transcoded by the server
+	SUBSONIC_FORMAT_MP3_192 = 2,
+} subsonic_format_t;
+
+int subsonic_get_format(void);
+void subsonic_set_format(int format);
+
+#define SUBSONIC_ID_MAX 72
+#define SUBSONIC_TITLE_MAX 200
+#define SUBSONIC_NAME_MAX 128
+#define SUBSONIC_URL_MAX 768
+
+typedef struct {
+	long id;					  // the cache's number for it: a hash of `sid`
+	char sid[SUBSONIC_ID_MAX];	  // the server's id
+	char title[SUBSONIC_TITLE_MAX];
+	char artist[SUBSONIC_NAME_MAX];
+	char album[SUBSONIC_TITLE_MAX];
+	char album_id[SUBSONIC_ID_MAX]; // to reopen the album the track comes from
+	char cover[SUBSONIC_URL_MAX];	// the cover's address, ready to fetch
+	char suffix[12];				// "flac", "mp3"... of the file on the server
+	int duration;					// seconds
+	int track_number;
+	bool hires;
+	bool streamable; // always true; kept for the page's sake (qobuz.h has it)
+	bool starred;
+	int bit_depth;
+	int sample_rate; // Hz
+} subsonic_track_t;
+
+typedef struct {
+	long id;
+	char id_text[SUBSONIC_ID_MAX];
+	char title[SUBSONIC_TITLE_MAX];
+	char artist[SUBSONIC_NAME_MAX];
+	char cover[SUBSONIC_URL_MAX];
+	char released[16]; // the year
+	int track_count;
+	bool hires;
+	bool starred;
+} subsonic_album_t;
+
+typedef struct {
+	long id;
+	char id_text[SUBSONIC_ID_MAX];
+	char name[SUBSONIC_NAME_MAX];
+	char image[SUBSONIC_URL_MAX];
+	int album_count;
+} subsonic_artist_t;
+
+typedef struct {
+	long id;
+	char id_text[SUBSONIC_ID_MAX];
+	char name[SUBSONIC_TITLE_MAX];
+	char owner[SUBSONIC_NAME_MAX];
+	char image[SUBSONIC_URL_MAX];
+	int track_count;
+} subsonic_playlist_t;
+
+void subsonic_init(void);
+bool subsonic_logged_in(void);
+const char *subsonic_display_name(void); // "user @ host", empty when not signed in
+const char *subsonic_server(void);		 // the address as saved, for the sign-in page
+
+// Checks the server and the account (ping) and keeps them on success.
+bool subsonic_login(const char *server, const char *username, const char *password);
+void subsonic_logout(void);
+const char *subsonic_last_error(void);
+
+// The lists. Each fills `out` with up to `max` entries starting at `offset`
+// and returns how many, or -1 on error (subsonic_last_error() says why).
+//
+// `type` is one of getAlbumList2's: "alphabeticalByName", "newest", "recent",
+// "frequent", "random", "starred".
+int subsonic_album_list(const char *type, int offset, subsonic_album_t *out, int max);
+int subsonic_artists(int offset, subsonic_artist_t *out, int max);
+int subsonic_artist_albums(const char *artist_id, int offset, subsonic_album_t *out, int max);
+int subsonic_album_tracks(const char *album_id, int offset, subsonic_track_t *out, int max);
+int subsonic_playlists(int offset, subsonic_playlist_t *out, int max);
+int subsonic_playlist_tracks(const char *playlist_id, int offset, subsonic_track_t *out, int max);
+int subsonic_starred_tracks(int offset, subsonic_track_t *out, int max);
+int subsonic_search_tracks(const char *query, int offset, subsonic_track_t *out, int max);
+int subsonic_search_albums(const char *query, int offset, subsonic_album_t *out, int max);
+int subsonic_search_artists(const char *query, int offset, subsonic_artist_t *out, int max);
+
+// Where to download `track` from in the chosen format, and what its file will
+// be called by: the suffix of the original, or "mp3" when transcoding. The
+// address carries a token and is good for one request.
+bool subsonic_track_url(const subsonic_track_t *track, char *url, size_t url_size, char *mime, size_t mime_size);
+
+// The extension the cache will give `track` in the chosen format -- known
+// before asking the server, so a whole queue can be named at once.
+const char *subsonic_track_mime(const subsonic_track_t *track);
+
+// Tells the server a track is being listened to (`submission` false: "now
+// playing") or was listened to (true: counts as a play, on Navidrome too).
+bool subsonic_scrobble(const char *track_sid, bool submission);
+
+// Stars or unstars a track or an album (Navidrome's favourites).
+bool subsonic_star_track(const char *track_sid, bool starred);
+bool subsonic_star_album(const char *album_id, bool starred);
+
+// The cache's number for a server id (see subsonic_track_t.id).
+long subsonic_cache_id(const char *sid);
+
+#endif /* SUBSONIC_H */

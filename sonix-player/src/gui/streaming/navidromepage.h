@@ -1,0 +1,25 @@
+#ifndef NAVIDROMEPAGE_H
+#define NAVIDROMEPAGE_H
+
+#include <stdbool.h>
+
+#include "src/gui/shell/gui.h"
+
+#include "lvgl/lvgl.h"
+
+// The Navidrome (Subsonic) pages: the main one, sign-in, search, settings and
+// the results list. The Qobuz pages' twin (qobuzpage.c), on subsonic.h and
+// subsoniccache.h.
+void navidromepage_init(gui_config_t *cfg);
+
+// The main page, for the streaming grid.
+extern lv_obj_t *navidrome_screen;
+
+// Opens the track list of a Navidrome album from outside (the player's "show
+// album"). False when it cannot be done (not signed in, missing id).
+bool navidromepage_open_album(const char *album_id, const char *title);
+
+// The list page, for callers that need to know where back leads.
+extern lv_obj_t *navidrome_list_screen;
+
+#endif /* NAVIDROMEPAGE_H */

@@ -271,5 +271,6 @@ extern const lv_image_dsc_t icon_menu_smart_added;
 extern const lv_image_dsc_t icon_menu_smart_played;
 extern const lv_image_dsc_t icon_menu_smart_rated;
 extern const lv_image_dsc_t icon_menu_smart_never;
+extern const lv_image_dsc_t icon_menu_navidrome;
 
 #endif // ICONS_H
