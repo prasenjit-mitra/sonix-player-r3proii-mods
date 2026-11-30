@@ -1,6 +1,7 @@
 #include "springboard.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,7 +63,6 @@
 #define ROWS 4
 #define MAX_PAGES 6
 #define PAGE_CAP (COLS * ROWS)
-#define FIRST_PAGE_CAP (COLS * 2) // the widget has the first page's top two rows
 #define DOCK_CAP 4
 #define FOLDER_CAP 12
 #define FOLDER_COLS 3
@@ -73,6 +73,7 @@
 #define LABEL_H 22
 #define SIDE 16
 #define FOLDER_CODE 1000
+#define WIDGET_CODE 2000 // the now-playing widget, moved like an icon (two rows high)
 #define NO_CODE (-1)
 
 #define WIDGET_RADIUS 28
@@ -202,6 +203,11 @@ static lv_obj_t *app_cell[sizeof(APPS) / sizeof(APPS[0])];
 static lv_obj_t *folder_cell;
 static lv_obj_t *folder_box;
 static lv_obj_t *folder_mini[FOLDER_MINIS];
+static lv_obj_t *w_box; // the widget
+
+// Where the widget is: a page, and the first of the two rows it takes there
+// ([ui] sb_widget = "page,row").
+static int widget_page, widget_row;
 
 static bool editing;
 static lv_timer_t *jiggle_timer;
@@ -212,11 +218,46 @@ static int shown_page;
 // The model
 // ---------------------------------------------------------------------------
 
-static int page_cap(int p) { return p == 0 ? FIRST_PAGE_CAP : PAGE_CAP; }
+static int page_cap(int p) { return p == widget_page ? PAGE_CAP - 2 * COLS : PAGE_CAP; }
+
+static bool widget_on_row(int p, int r) { return p == widget_page && (r == widget_row || r == widget_row + 1); }
+
+// The `k`-th row of page `p` that icons can use, counting round the widget.
+static int free_row(int p, int k) {
+	for (int r = 0; r < ROWS; r++) {
+		if (widget_on_row(p, r)) {
+			continue;
+		}
+		if (k-- == 0) {
+			return r;
+		}
+	}
+	return ROWS - 1;
+}
+
+// The other way: which of the usable rows row `r` is.
+static int free_row_index(int p, int r) {
+	int k = 0;
+	for (int q = 0; q < r; q++) {
+		if (!widget_on_row(p, q)) {
+			k++;
+		}
+	}
+	return k;
+}
+
+// The three kinds of thing that move, numbered for the loops that visit them all.
+static int16_t code_at(int c) {
+	return c < APP_COUNT ? (int16_t)c : c == APP_COUNT ? FOLDER_CODE : WIDGET_CODE;
+}
+#define ALL_CODES (APP_COUNT + 2)
 
 static lv_obj_t *cell_of(int16_t code) {
 	if (code == FOLDER_CODE) {
 		return folder_cell;
+	}
+	if (code == WIDGET_CODE) {
+		return w_box;
 	}
 	return code >= 0 && code < APP_COUNT ? app_cell[code] : NULL;
 }
@@ -350,6 +391,18 @@ static void model_load(bool defaults) {
 	bool placed[sizeof(APPS) / sizeof(APPS[0]) + 1] = {false};
 	char key[16];
 
+	// The widget first: it decides how many icons its page holds.
+	widget_page = 0;
+	widget_row = 0;
+	if (!defaults) {
+		int wp, wr;
+		if (sscanf(config_get("ui", "sb_widget", ""), "%d,%d", &wp, &wr) == 2 && wp >= 0 && wp < MAX_PAGES && wr >= 0 &&
+			wr <= ROWS - 2) {
+			widget_page = wp;
+			widget_row = wr;
+		}
+	}
+
 	int saved_pages = defaults ? 0 : (int)config_get_int("ui", "sb_pages", 0);
 	if (saved_pages <= 0 || saved_pages > MAX_PAGES) {
 		saved_pages = 0;
@@ -369,6 +422,9 @@ static void model_load(bool defaults) {
 		}
 		parse_list(DEFAULT_DOCK, dock, &dock_n, DOCK_CAP, placed);
 		parse_list(DEFAULT_FOLDER, folder, &folder_n, FOLDER_CAP, placed);
+	}
+	if (widget_page >= n_pages) {
+		widget_page = n_pages - 1;
 	}
 	// Whatever is not anywhere yet: a new build's app, or the folder.
 	for (int i = 0; i <= APP_COUNT; i++) {
@@ -407,6 +463,9 @@ static void model_save(void) {
 	}
 	write_list("sb_dock", dock, dock_n);
 	write_list("sb_folder", folder, folder_n);
+	char w[16];
+	lv_snprintf(w, sizeof(w), "%d,%d", widget_page, widget_row);
+	config_set("ui", "sb_widget", w);
 	config_save();
 }
 
@@ -415,7 +474,7 @@ static void model_save(void) {
 // ---------------------------------------------------------------------------
 
 static void slot_pos(int p, int i, int *x, int *y) {
-	int row = (p == 0 ? 2 : 0) + i / COLS;
+	int row = free_row(p, i / COLS);
 	int col = i % COLS;
 	*x = SIDE + col * cell_w;
 	*y = row * cell_h;
@@ -494,7 +553,7 @@ static void reparent_in_place(lv_obj_t *o, lv_obj_t *parent) {
 
 static void set_label_shown(int16_t code, bool shown) {
 	lv_obj_t *cell = cell_of(code);
-	if (cell) {
+	if (cell && code != WIDGET_CODE) {
 		lv_obj_set_hidden(lv_obj_get_child(cell, 1), !shown);
 	}
 }
@@ -550,6 +609,10 @@ static void layout_all(bool animate) {
 			lv_obj_set_parent(cell, holder);
 		}
 		set_label_shown(folder[i], true);
+	}
+	if (drag_code != WIDGET_CODE && w_box) {
+		reparent_in_place(w_box, page_obj[widget_page]);
+		move_to(w_box, SIDE, widget_row * cell_h + 4, animate);
 	}
 	// The dragged icon and the dock stay above the pages.
 	if (drag_code != NO_CODE) {
@@ -614,6 +677,11 @@ static bool cell_on_screen(lv_obj_t *cell) {
 }
 
 static void set_tilt(lv_obj_t *cell, int16_t code, int32_t deci) {
+	if (code == WIDGET_CODE) {
+		// A panel, not a picture: it wobbles sideways, which costs no layer.
+		lv_obj_set_style_translate_x(cell, deci / 10, 0);
+		return;
+	}
 	lv_obj_t *visual = lv_obj_get_child(cell, 0);
 	if (code == FOLDER_CODE) {
 		lv_obj_set_style_translate_x(visual, deci / 10, 0);
@@ -625,8 +693,8 @@ static void set_tilt(lv_obj_t *cell, int16_t code, int32_t deci) {
 static void jiggle_cb(lv_timer_t *t) {
 	(void)t;
 	jiggle_t += JIGGLE_MS;
-	for (int c = 0; c <= APP_COUNT; c++) {
-		int16_t code = c == APP_COUNT ? FOLDER_CODE : (int16_t)c;
+	for (int c = 0; c < ALL_CODES; c++) {
+		int16_t code = code_at(c);
 		lv_obj_t *cell = cell_of(code);
 		if (!cell || code == drag_code || lv_obj_get_parent(cell) == holder || !cell_on_screen(cell)) {
 			continue;
@@ -634,13 +702,13 @@ static void jiggle_cb(lv_timer_t *t) {
 		// Each icon on its own phase, so they wobble apart rather than as one.
 		float phase = (float)(jiggle_t % JIGGLE_PERIOD_MS) / JIGGLE_PERIOD_MS * 6.2831853f + (float)c * 1.7f;
 		int32_t deci = (int32_t)(sinf(phase) * JIGGLE_DECI_DEG);
-		set_tilt(cell, code, code == FOLDER_CODE ? deci / 2 : deci);
+		set_tilt(cell, code, code >= FOLDER_CODE ? deci / 2 : deci);
 	}
 }
 
 static void stop_tilts(void) {
-	for (int c = 0; c <= APP_COUNT; c++) {
-		int16_t code = c == APP_COUNT ? FOLDER_CODE : (int16_t)c;
+	for (int c = 0; c < ALL_CODES; c++) {
+		int16_t code = code_at(c);
 		lv_obj_t *cell = cell_of(code);
 		if (cell) {
 			set_tilt(cell, code, 0);
@@ -682,19 +750,28 @@ static void edit_end(void) {
 	model_save();
 }
 
-// Empty pages go when editing ends (never the first: the widget lives there).
+// Empty pages go when editing ends (not the widget's, nor the last one left).
 static void compact_pages(void) {
-	int out = 1;
-	for (int p = 1; p < n_pages; p++) {
-		if (page_n[p] == 0) {
+	int out = 0;
+	int new_widget_page = 0;
+	for (int p = 0; p < n_pages; p++) {
+		if (page_n[p] == 0 && p != widget_page) {
 			continue;
 		}
 		if (out != p) {
 			memcpy(pages[out], pages[p], sizeof(pages[p]));
 			page_n[out] = page_n[p];
 		}
+		if (p == widget_page) {
+			new_widget_page = out;
+		}
 		out++;
 	}
+	if (out == 0) {
+		page_n[0] = 0;
+		out = 1;
+	}
+	widget_page = new_widget_page;
 	n_pages = out;
 	pages_changed();
 	layout_all(false);
@@ -873,7 +950,7 @@ static void drag_start(lv_obj_t *cell, int16_t code, lv_point_t at) {
 	reparent_in_place(cell, root);
 	lv_obj_move_foreground(cell);
 	set_tilt(cell, code, 0);
-	if (code != FOLDER_CODE) {
+	if (code < APP_COUNT) {
 		lv_image_set_scale(lv_obj_get_child(cell, 0), 256 * 115 / 100);
 	}
 	set_label_shown(code, false);
@@ -921,15 +998,12 @@ static target_t target_at(lv_point_t p, int16_t code, int16_t *under) {
 		return t;
 	}
 	int page = current_page();
-	int row = (p.y - grid_y) / cell_h;
+	int row = LV_CLAMP(0, (p.y - grid_y) / cell_h, ROWS - 1);
 	int col = LV_CLAMP(0, (p.x - SIDE) / cell_w, COLS - 1);
-	if (page == 0) {
-		if (row < 2) {
-			return t; // over the widget
-		}
-		row -= 2;
+	if (widget_on_row(page, row)) {
+		return t; // over the widget
 	}
-	int idx = row * COLS + col;
+	int idx = free_row_index(page, row) * COLS + col;
 	if (idx >= 0 && idx < page_n[page]) {
 		*under = pages[page][idx];
 	}
@@ -1001,7 +1075,8 @@ static void edge_flip(lv_point_t p) {
 	if (to >= n_pages) {
 		// A new page, as long as this one holds something besides the icon.
 		int fp, fi;
-		bool only = model_find(drag_code, &fp, &fi) == LOC_PAGE && fp == cur && page_n[cur] == 1;
+		bool only = drag_code == WIDGET_CODE ? (widget_page == cur && page_n[cur] == 0)
+											: (model_find(drag_code, &fp, &fi) == LOC_PAGE && fp == cur && page_n[cur] == 1);
 		if (n_pages >= MAX_PAGES || only) {
 			return;
 		}
@@ -1013,8 +1088,54 @@ static void edge_flip(lv_point_t p) {
 	lv_obj_scroll_to_x(scroller, to * W, LV_ANIM_ON);
 }
 
+// The widget to `row` of `page`. A page it arrives on holds eight icons fewer:
+// the ones that no longer fit go on to the next page, as a phone does.
+static void widget_move(int page, int row) {
+	int old_page = widget_page, old_row = widget_row;
+	widget_page = page;
+	widget_row = row;
+	while (page != old_page && page_n[page] > page_cap(page)) {
+		int16_t last = pages[page][page_n[page] - 1];
+		page_n[page]--;
+		if (!page_insert(page + 1, 0, last)) {
+			pages[page][page_n[page]++] = last; // no room anywhere: it stays where it was
+			widget_page = old_page;
+			widget_row = old_row;
+			break;
+		}
+	}
+	layout_all(true);
+}
+
+static void widget_drag_move(lv_point_t p) {
+	int page = current_page();
+	int top = p.y - drag.grab.y;
+	int row = LV_CLAMP(0, (top - grid_y + cell_h / 2) / cell_h, ROWS - 2);
+	if (p.y >= dock_y - 8 || (page == widget_page && row == widget_row)) {
+		drag.pending.kind = LOC_NONE;
+		return;
+	}
+	target_t t = {LOC_PAGE, page, row};
+	uint32_t now = lv_tick_get();
+	if (!same_target(t, drag.pending)) {
+		drag.pending = t;
+		drag.pending_since = now;
+		return;
+	}
+	if (lv_tick_diff(now, drag.pending_since) >= SETTLE_MS) {
+		widget_move(page, row);
+		drag.pending.kind = LOC_NONE;
+	}
+}
+
 static void drag_move(lv_obj_t *cell, lv_point_t p) {
 	lv_obj_set_pos(cell, p.x - drag.grab.x, p.y - drag.grab.y);
+
+	if (drag_code == WIDGET_CODE) {
+		edge_flip(p);
+		widget_drag_move(p);
+		return;
+	}
 
 	int fp, fi;
 	// Out of the open folder: it shuts, and the icon goes on with the home.
@@ -1084,7 +1205,7 @@ static void drag_drop(lv_obj_t *cell) {
 	}
 	folder_highlight(false);
 	drag_code = NO_CODE;
-	if (code != FOLDER_CODE) {
+	if (code < APP_COUNT) {
 		lv_image_set_scale(lv_obj_get_child(cell, 0), 256);
 	}
 	layout_all(true);
@@ -1246,7 +1367,7 @@ static lv_obj_t *make_cell(int16_t code) {
 // The now-playing widget
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *w_box, *w_cover, *w_title, *w_artist, *w_prev, *w_play, *w_next, *w_play_icon;
+static lv_obj_t *w_cover, *w_title, *w_artist, *w_prev, *w_play, *w_next, *w_play_icon;
 static int w_cover_px;
 static uint8_t *w_cover_buf;
 static lv_image_dsc_t w_cover_dsc;
@@ -1323,6 +1444,14 @@ static void widget_build(lv_obj_t *page) {
 	lv_obj_set_scrollable(w_box, false);
 	lv_obj_set_clickable(w_box, true);
 	lv_obj_add_event_cb(w_box, widget_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	// Pressed and held, it moves like an icon (cell_cb).
+	lv_obj_set_press_lock(w_box, true);
+	lv_obj_set_user_data(w_box, (void *)(intptr_t)WIDGET_CODE);
+	static const lv_event_code_t events[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
+											 LV_EVENT_PRESS_LOST, LV_EVENT_LONG_PRESSED};
+	for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+		lv_obj_add_event_cb(w_box, cell_cb, events[i], NULL);
+	}
 
 	w_cover_px = wh - 36;
 	if (w_cover_px > 190) {
