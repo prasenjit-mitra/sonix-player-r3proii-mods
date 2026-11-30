@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "lvgl/lvgl.h"
+#include "lvgl/src/indev/lv_indev_scroll.h"
 #include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 #include "src/gui/audio/dacpage.h"
 #include "src/gui/audio/metronomepage.h"
@@ -47,7 +48,7 @@
 //
 // The X1600E draws everything in software into an RGB565 framebuffer, so the
 // rule is: nothing is scaled, blurred or clipped while a page moves.
-//   - The icons are 92 px copies made at build time (icon_sb_*), drawn 1:1.
+//   - The icons are 96 px copies made at build time (icon_sb_*), drawn 1:1.
 //   - The gradient wallpapers are LVGL's own vertical gradient: one colour per
 //     row, the cheapest fill there is. The cover wallpaper is made once per
 //     cover, at the screen's size, and then only copied.
@@ -68,12 +69,17 @@
 #define FOLDER_CAP 12
 #define FOLDER_COLS 3
 #define FOLDER_MINIS 9
-#define ICON_PX 92
-#define MINI_PX 20
-#define MINI_GAP 6 // between the folder's little icons; with 20 px ones, 10 px of margin round them
-#define FOLDER_OPA 85
-#define LABEL_GAP 3
-#define LABEL_LINE_SPACE (-2) // the two lines of a long caption a little closer
+#define ICON_PX 96
+#define ICON_RADIUS 26 // the folder's tile, matching the icons' rounded squares
+#define MINI_PX 22
+#define MINI_GAP 6 // between the folder's little icons; with 22 px ones, 9 px of margin round them
+#define FOLDER_OPA 110
+#define LABEL_GAP 4
+#define LABEL_LINE_SPACE (-1) // the two lines of a long caption a little closer
+#define LABEL_PAD 3			  // under the second line, so no descender is ever cut
+#define LABEL_FONT font_ui_14
+#define BADGE_PX 30			  // the "remove" badge on an icon while editing
+#define CELL_OVERFLOW 14	  // how far past its cell an icon's badge or caption may draw
 #define SIDE 8 // the cells' margin; the icons sit (cell_w - ICON_PX) / 2 further in
 #define FOLDER_CODE 1000
 #define WIDGET_CODE 2000 // the now-playing widget, moved like an icon (two rows high)
@@ -92,6 +98,7 @@
 #define EDGE_HOLD_MS 550
 #define FOLDER_HOVER_PX 34
 #define DRAG_START_PX 10
+#define SCROLL_THROW_PCT 7 // main.c's lv_indev_set_scroll_throw() value
 
 // ---------------------------------------------------------------------------
 // The apps
@@ -134,9 +141,8 @@ static void open_now_playing(void) {
 }
 
 static const sb_app_t APPS[] = {
-	// The player itself, under Sonix's "continue" play tile.
-	{"np", "springboard_now_playing", &icon_sb_audiobook_continue, &icon_sbm_audiobook_continue, NULL,
-	 open_now_playing},
+	// The player itself.
+	{"np", "springboard_now_playing", &icon_sb_now_playing, &icon_sbm_now_playing, NULL, open_now_playing},
 	{"mus", "music", &icon_sb_music, &icon_sbm_music, &music_screen, NULL},
 	// The Music page's settings, under the Music tile with Settings' gear on it.
 	{"mset", "springboard_music_settings", &icon_sb_music_settings, &icon_sbm_music_settings,
@@ -180,16 +186,21 @@ static const sb_app_t APPS[] = {
 #define FOLDER_ID "@c"
 #define FOLDER_TAG "springboard_connections"
 
-// Where a first start puts everything. Apps a later build adds, which no saved
-// arrangement mentions, join the end of the last page.
+// Where a first start puts everything: a few icons, as a phone has, and the
+// rest of Music's parts kept off the pages (Music opens them all). Each can be
+// put on the home with the + of editing, and any icon taken off with its badge.
+// Apps a later build adds, which no saved arrangement mentions, join the end of
+// the last page.
 static const char *const DEFAULT_PAGES[] = {
-	"cf,alb,art,pl,pod,tid,qob,nav",
-	// Music stays for its search and library settings, though every part of it
-	// has an icon of its own; Now Playing has its place in the dock.
-	"all,aart,gen,yr,fav,mp,sm,brw,rad,abk,fil,met,flp," FOLDER_ID ",mus,mset",
+	"cf,pod,tid,qob,wifi,bt,ap,xfer",
+	"nav,rad,abk,fil,met,flp,gb,mset," FOLDER_ID,
 };
-static const char *const DEFAULT_DOCK = "np,bk,gb,set";
-static const char *const DEFAULT_FOLDER = "wifi,bt,ap,xfer,sxl,dlna,dac";
+static const char *const DEFAULT_DOCK = "mus,np,bk,set";
+static const char *const DEFAULT_FOLDER = "sxl,dlna,dac";
+static const char *const DEFAULT_HIDDEN = "all,alb,art,aart,gen,yr,fav,mp,pl,brw,sm";
+// A saved arrangement from before this layout is set aside once for the new
+// defaults ([ui] sb_ver).
+#define LAYOUT_VERSION 2
 
 // ---------------------------------------------------------------------------
 // State
@@ -207,6 +218,8 @@ static int16_t dock[DOCK_CAP];
 static int dock_n;
 static int16_t folder[FOLDER_CAP];
 static int folder_n;
+static int16_t hidden[sizeof(APPS) / sizeof(APPS[0])]; // on no page: put back with the + of editing
+static int hidden_n;
 
 // Geometry, worked out once from the screen.
 static int W, H;
@@ -224,6 +237,7 @@ static lv_obj_t *dot[MAX_PAGES];
 static lv_obj_t *dock_bg;
 static lv_obj_t *holder; // hidden: where the folder's icons wait while it is shut
 static lv_obj_t *done_btn;
+static lv_obj_t *add_btn; // the + beside Done: icons that are on no page
 
 static lv_obj_t *app_cell[sizeof(APPS) / sizeof(APPS[0])];
 static lv_obj_t *folder_cell;
@@ -303,7 +317,7 @@ static int16_t code_by_id(const char *id, size_t len) {
 
 static const char *id_of(int16_t code) { return code == FOLDER_CODE ? FOLDER_ID : APPS[code].id; }
 
-typedef enum { LOC_NONE, LOC_PAGE, LOC_DOCK, LOC_FOLDER } loc_t;
+typedef enum { LOC_NONE, LOC_PAGE, LOC_DOCK, LOC_FOLDER, LOC_HIDDEN } loc_t;
 
 static loc_t model_find(int16_t code, int *page, int *idx) {
 	for (int p = 0; p < n_pages; p++) {
@@ -327,6 +341,13 @@ static loc_t model_find(int16_t code, int *page, int *idx) {
 			*page = -1;
 			*idx = i;
 			return LOC_FOLDER;
+		}
+	}
+	for (int i = 0; i < hidden_n; i++) {
+		if (hidden[i] == code) {
+			*page = -1;
+			*idx = i;
+			return LOC_HIDDEN;
 		}
 	}
 	return LOC_NONE;
@@ -357,6 +378,9 @@ static void model_remove(int16_t code) {
 		break;
 	case LOC_FOLDER:
 		arr_remove(folder, &folder_n, i);
+		break;
+	case LOC_HIDDEN:
+		arr_remove(hidden, &hidden_n, i);
 		break;
 	default:
 		break;
@@ -430,6 +454,11 @@ static void model_load(bool defaults) {
 		}
 	}
 
+	if (config_get_int("ui", "sb_ver", 0) != LAYOUT_VERSION) {
+		defaults = true; // an arrangement from an earlier layout: the new one instead
+		widget_page = 0;
+		widget_row = 0;
+	}
 	int saved_pages = defaults ? 0 : (int)config_get_int("ui", "sb_pages", 0);
 	if (saved_pages <= 0 || saved_pages > MAX_PAGES) {
 		saved_pages = 0;
@@ -442,6 +471,7 @@ static void model_load(bool defaults) {
 		}
 		parse_list(config_get("ui", "sb_dock", ""), dock, &dock_n, DOCK_CAP, placed);
 		parse_list(config_get("ui", "sb_folder", ""), folder, &folder_n, FOLDER_CAP, placed);
+		parse_list(config_get("ui", "sb_hidden", ""), hidden, &hidden_n, APP_COUNT, placed);
 	} else {
 		n_pages = (int)(sizeof(DEFAULT_PAGES) / sizeof(DEFAULT_PAGES[0]));
 		for (int p = 0; p < n_pages; p++) {
@@ -449,6 +479,7 @@ static void model_load(bool defaults) {
 		}
 		parse_list(DEFAULT_DOCK, dock, &dock_n, DOCK_CAP, placed);
 		parse_list(DEFAULT_FOLDER, folder, &folder_n, FOLDER_CAP, placed);
+		parse_list(DEFAULT_HIDDEN, hidden, &hidden_n, APP_COUNT, placed);
 	}
 	if (widget_page >= n_pages) {
 		widget_page = n_pages - 1;
@@ -490,6 +521,8 @@ static void model_save(void) {
 	}
 	write_list("sb_dock", dock, dock_n);
 	write_list("sb_folder", folder, folder_n);
+	write_list("sb_hidden", hidden, hidden_n);
+	config_set_int("ui", "sb_ver", LAYOUT_VERSION);
 	char w[16];
 	lv_snprintf(w, sizeof(w), "%d,%d", widget_page, widget_row);
 	config_set("ui", "sb_widget", w);
@@ -637,6 +670,12 @@ static void layout_all(bool animate) {
 		}
 		set_label_shown(folder[i], true);
 	}
+	for (int i = 0; i < hidden_n; i++) {
+		lv_obj_t *cell = cell_of(hidden[i]);
+		lv_anim_delete(cell, anim_x_cb);
+		lv_anim_delete(cell, anim_y_cb);
+		lv_obj_set_parent(cell, holder);
+	}
 	if (drag_code != WIDGET_CODE && w_box) {
 		reparent_in_place(w_box, page_obj[widget_page]);
 		move_to(w_box, widget_x(), widget_row * cell_h + 4, animate);
@@ -744,6 +783,17 @@ static void stop_tilts(void) {
 }
 
 static void compact_pages(void);
+static void add_close(void);
+
+// The "remove" badge of every app's icon (the cell's third child), shown only
+// while editing.
+static void badges_shown(bool shown) {
+	for (int i = 0; i < APP_COUNT; i++) {
+		if (app_cell[i]) {
+			lv_obj_set_hidden(lv_obj_get_child(app_cell[i], 2), !shown);
+		}
+	}
+}
 
 static void edit_begin(void) {
 	if (editing) {
@@ -752,6 +802,8 @@ static void edit_begin(void) {
 	editing = true;
 	lv_obj_set_hidden(dots_box, true);
 	lv_obj_set_hidden(done_btn, false);
+	lv_obj_set_hidden(add_btn, false);
+	badges_shown(true);
 	jiggle_t = 0;
 	if (!jiggle_timer) {
 		jiggle_timer = lv_timer_create(jiggle_cb, JIGGLE_MS, NULL);
@@ -767,11 +819,14 @@ static void edit_end(void) {
 		return;
 	}
 	editing = false;
+	add_close();
 	if (jiggle_timer) {
 		lv_timer_pause(jiggle_timer);
 	}
 	stop_tilts();
 	lv_obj_set_hidden(done_btn, true);
+	lv_obj_set_hidden(add_btn, true);
+	badges_shown(false);
 	lv_obj_set_hidden(dots_box, false);
 	compact_pages();
 	model_save();
@@ -903,6 +958,7 @@ static void folder_open(void) {
 	home_hidden(true);
 	layout_all(false);
 	if (editing) {
+		lv_obj_move_foreground(add_btn);
 		lv_obj_move_foreground(done_btn);
 	}
 
@@ -1318,28 +1374,196 @@ static void background_tap_cb(lv_event_t *e) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Taking icons off the home and putting them back
+// ---------------------------------------------------------------------------
+
+// Off every page, the dock and the folder; the + of editing lists it again.
+static void hide_app(int16_t code) {
+	if (!editing || drag.dragging || code < 0 || code >= APP_COUNT) {
+		return;
+	}
+	model_remove(code);
+	arr_insert(hidden, &hidden_n, hidden_n, code);
+	layout_all(true);
+	model_save();
+}
+
+static lv_obj_t *add_overlay;
+
+static void add_close(void) {
+	if (add_overlay) {
+		lv_obj_delete(add_overlay);
+		add_overlay = NULL;
+	}
+}
+
+static void add_pick_cb(lv_event_t *e) {
+	int16_t code = (int16_t)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+	int p, i;
+	if (model_find(code, &p, &i) != LOC_HIDDEN) {
+		return;
+	}
+	model_remove(code);
+	// At the end of the page on screen; a full page hands it on.
+	int page = current_page();
+	if (!page_insert(page, PAGE_CAP, code)) {
+		arr_insert(hidden, &hidden_n, hidden_n, code); // nowhere left: it stays off
+	}
+	add_close();
+	layout_all(true);
+	model_save();
+}
+
+static void add_overlay_cb(lv_event_t *e) {
+	if (lv_event_get_target(e) == add_overlay) {
+		add_close(); // a tap round the panel
+	}
+}
+
+// The icons that are on no page, to tap one back onto the home.
+static void add_open(void) {
+	if (add_overlay) {
+		return;
+	}
+	if (hidden_n == 0) {
+		gui_notify_popup(tr("springboard_all_shown"));
+		return;
+	}
+	if (fo_overlay) {
+		folder_close();
+	}
+	add_overlay = lv_obj_create(root);
+	lv_obj_remove_style_all(add_overlay);
+	lv_obj_set_size(add_overlay, W, H);
+	lv_obj_set_style_bg_color(add_overlay, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(add_overlay, 170, 0);
+	lv_obj_set_scrollable(add_overlay, false);
+	lv_obj_set_clickable(add_overlay, true);
+	lv_obj_add_event_cb(add_overlay, add_overlay_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+	int rows = (hidden_n + COLS - 1) / COLS;
+	int top = grid_y + 56;
+	int max_h = H - top - 24;
+	int ph = LV_MIN(rows * cell_h + 24, max_h);
+
+	lv_obj_t *title = lv_label_create(add_overlay);
+	lv_label_set_text(title, tr("springboard_add"));
+	lv_obj_set_style_text_font(title, &font_ui_28, 0);
+	lv_obj_set_style_text_color(title, lv_color_white(), 0);
+	lv_obj_set_width(title, W);
+	lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_pos(title, 0, grid_y + 8);
+
+	lv_obj_t *panel = lv_obj_create(add_overlay);
+	lv_obj_remove_style_all(panel);
+	lv_obj_set_pos(panel, 0, top);
+	lv_obj_set_size(panel, W, ph);
+	lv_obj_set_scroll_dir(panel, LV_DIR_VER);
+	lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_set_clickable(panel, true);
+	for (int i = 0; i < hidden_n; i++) {
+		int16_t code = hidden[i];
+		lv_obj_t *item = lv_obj_create(panel);
+		lv_obj_remove_style_all(item);
+		lv_obj_set_size(item, cell_w, cell_h);
+		lv_obj_set_pos(item, SIDE + (i % COLS) * cell_w, 12 + (i / COLS) * cell_h);
+		lv_obj_set_scrollable(item, false);
+		lv_obj_set_clickable(item, true);
+		lv_obj_set_style_opa(item, 160, LV_STATE_PRESSED);
+		lv_obj_set_user_data(item, (void *)(intptr_t)code);
+		lv_obj_add_event_cb(item, add_pick_cb, LV_EVENT_SHORT_CLICKED, NULL);
+		lv_obj_t *img = lv_image_create(item);
+		lv_image_set_src(img, APPS[code].icon);
+		lv_obj_set_pos(img, (cell_w - ICON_PX) / 2, icon_y);
+		lv_obj_set_clickable(img, false);
+		lv_obj_t *label = lv_label_create(item);
+		lv_label_set_text(label, tr(APPS[code].tag));
+		lv_obj_set_style_text_font(label, &LABEL_FONT, 0);
+		lv_obj_set_style_text_color(label, lv_color_white(), 0);
+		lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+		lv_obj_set_style_text_line_space(label, LABEL_LINE_SPACE, 0);
+		lv_obj_set_size(label, cell_w - 4, label_h);
+		lv_obj_set_pos(label, 2, icon_y + ICON_PX + LABEL_GAP);
+		lv_obj_set_clickable(label, false);
+	}
+}
+
+static void add_cb(lv_event_t *e) {
+	(void)e;
+	add_open();
+}
+
 static void done_cb(lv_event_t *e) {
 	(void)e;
+	add_close();
 	if (fo_overlay) {
 		folder_close();
 	}
 	edit_end();
 }
 
-// The page settling after a swipe. LVGL's own slide takes 400 ms for nearly
-// any distance (half a screen width a second, at most 400 ms), which feels
-// slow for a page; this one is timed by the distance still to go, a full
-// page in 230 ms, the rest of a half-done swipe in under 170 ms.
-#define SNAP_MS_MIN 110
-#define SNAP_MS_MAX 230
+// The page settling after a swipe, which is where a home screen feels smooth
+// or not. LVGL's own slide takes 400 ms for nearly any distance and starts
+// from rest; a list in Sonix instead glides on at the finger's speed and slows
+// down. The page does the same here:
+//   - where it goes: a flick of any real speed turns one page that way (as a
+//     phone does: no need to drag past the middle); a slow release goes to the
+//     nearer page. Never more than one page from where the swipe began --
+//     LVGL's "one snap point at a time" does not hold for a sideways scroll
+//     (it measures from the current page's own edge, finds it at distance 0
+//     and lifts the limit), which is how a flick used to land two pages on.
+//   - how long: the ease-out curve starts at 1.72 x its average speed, so the
+//     time is chosen for that start to match the finger's speed at release,
+//     between SNAP_MS_MIN and SNAP_MS_MAX. Without a finger (a reset, the edge
+//     of a drag) it is timed by distance.
+// The animation counts in minus the scroll position (lv_obj_scroll_by).
+#define SNAP_MS_MIN 170
+#define SNAP_MS_MAX 380
+#define FLICK_PX_PER_FRAME 3 // finger speed at release that counts as a flick (about 0.2 px/ms)
+static int rest_page; // the page the swipe began on
+
 static void snap_speed_cb(lv_event_t *e) {
 	lv_anim_t *a = lv_event_get_param(e);
 	if (!a) {
-		return; // a jump without an animation
+		// A finger starting to drag the pages (or a jump without an animation):
+		// the swipe is measured from the page nearest to here.
+		rest_page = current_page();
+		return;
 	}
-	int32_t dist = LV_ABS(a->end_value - a->start_value);
-	int32_t ms = SNAP_MS_MIN + (SNAP_MS_MAX - SNAP_MS_MIN) * dist / (W > 0 ? W : 1);
+	int32_t from = -a->start_value; // scroll position now
+	int32_t ms;
+	lv_indev_t *indev = lv_indev_active();
+	if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER && !drag.dragging) {
+		// The finger's speed at release, in px per input frame, from LVGL's
+		// prediction of the glide (a geometric series of its throw decay).
+		int32_t v = lv_indev_scroll_throw_predict(indev, LV_DIR_HOR) * (int32_t)SCROLL_THROW_PCT / 100;
+		int target;
+		if (v <= -FLICK_PX_PER_FRAME) {
+			target = rest_page + 1; // finger moving left: the next page
+		} else if (v >= FLICK_PX_PER_FRAME) {
+			target = rest_page - 1;
+		} else {
+			target = (from + W / 2) / W;
+		}
+		target = LV_CLAMP(rest_page - 1, target, rest_page + 1);
+		target = LV_CLAMP(0, target, n_pages - 1);
+		a->end_value = -(target * W);
+		int32_t dist = LV_ABS(target * W - from);
+		int32_t speed = LV_ABS(v); // px per frame
+		bool with_finger = (target * W - from) * (-v) > 0;
+		if (with_finger && speed > 0) {
+			ms = 172 * dist * LV_DEF_REFR_PERIOD / (100 * speed);
+		} else {
+			ms = SNAP_MS_MIN + (SNAP_MS_MAX - SNAP_MS_MIN) * dist / (W > 0 ? W : 1);
+		}
+	} else {
+		int32_t dist = LV_ABS(a->end_value - a->start_value);
+		ms = SNAP_MS_MIN + (SNAP_MS_MAX - SNAP_MS_MIN) * dist / (W > 0 ? W : 1);
+	}
 	lv_anim_set_duration(a, (uint32_t)LV_CLAMP(SNAP_MS_MIN, ms, SNAP_MS_MAX));
+	lv_anim_set_path_cb(a, lv_anim_path_ease_out);
 }
 
 static void scroll_cb(lv_event_t *e) {
@@ -1355,20 +1579,48 @@ static void scroll_cb(lv_event_t *e) {
 // Building the icons
 // ---------------------------------------------------------------------------
 
+static void hide_app(int16_t code);
+
+static void badge_cb(lv_event_t *e) {
+	lv_obj_t *cell = lv_obj_get_parent(lv_event_get_current_target(e));
+	hide_app((int16_t)(intptr_t)lv_obj_get_user_data(cell));
+}
+
+// Where the picture, the caption and the badge sit in a cell, from the
+// caption font as it is now (Settings -> Appearance -> Text size can change it).
+static void cell_geometry(lv_obj_t *cell) {
+	lv_obj_set_size(cell, cell_w, cell_h);
+	lv_obj_t *visual = lv_obj_get_child(cell, 0);
+	lv_obj_set_pos(visual, (cell_w - ICON_PX) / 2, icon_y);
+	lv_obj_t *label = lv_obj_get_child(cell, 1);
+	lv_obj_set_size(label, cell_w - 4, label_h);
+	lv_obj_set_pos(label, 2, icon_y + ICON_PX + LABEL_GAP);
+	lv_obj_t *badge = lv_obj_get_child(cell, 2);
+	if (badge) {
+		lv_obj_set_pos(badge, (cell_w - ICON_PX) / 2 - BADGE_PX / 3, icon_y - BADGE_PX / 3);
+	}
+}
+
+// LVGL draws an overflowing child only as far as its parent's extra draw size.
+static void cell_ext_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, CELL_OVERFLOW); }
+
 static lv_obj_t *make_cell(int16_t code) {
 	lv_obj_t *cell = lv_obj_create(holder);
 	lv_obj_remove_style_all(cell);
-	lv_obj_set_size(cell, cell_w, cell_h);
 	lv_obj_set_scrollable(cell, false);
 	lv_obj_set_clickable(cell, true);
 	lv_obj_set_press_lock(cell, true);
+	// The badge reaches past the icon's corner, and a caption is never clipped
+	// by its cell.
+	lv_obj_set_overflow_visible(cell, true);
+	lv_obj_add_event_cb(cell, cell_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
 	lv_obj_set_user_data(cell, (void *)(intptr_t)code);
 
 	if (code == FOLDER_CODE) {
 		folder_box = lv_obj_create(cell);
 		lv_obj_remove_style_all(folder_box);
 		lv_obj_set_size(folder_box, ICON_PX, ICON_PX);
-		lv_obj_set_style_radius(folder_box, 24, 0);
+		lv_obj_set_style_radius(folder_box, ICON_RADIUS, 0);
 		lv_obj_set_style_bg_color(folder_box, lv_color_white(), 0);
 		lv_obj_set_style_bg_opa(folder_box, FOLDER_OPA, 0);
 		lv_obj_set_scrollable(folder_box, false);
@@ -1380,25 +1632,46 @@ static lv_obj_t *make_cell(int16_t code) {
 			lv_obj_set_pos(folder_mini[i], off + (i % 3) * (MINI_PX + gap), off + (i / 3) * (MINI_PX + gap));
 			lv_obj_set_clickable(folder_mini[i], false);
 		}
-		lv_obj_set_pos(folder_box, (cell_w - ICON_PX) / 2, icon_y);
 	} else {
 		lv_obj_t *img = lv_image_create(cell);
 		lv_image_set_src(img, APPS[code].icon);
-		lv_obj_set_pos(img, (cell_w - ICON_PX) / 2, icon_y);
 		lv_obj_set_clickable(img, false);
 	}
 
 	lv_obj_t *label = lv_label_create(cell);
 	lv_label_set_text(label, tr(code == FOLDER_CODE ? FOLDER_TAG : APPS[code].tag));
-	lv_obj_set_style_text_font(label, &font_ui_16, 0);
+	lv_obj_set_style_text_font(label, &LABEL_FONT, 0);
 	lv_obj_set_style_text_color(label, lv_color_white(), 0);
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	// Two lines at most, then an ellipsis; centred, top-aligned under the icon.
 	lv_obj_set_style_text_line_space(label, LABEL_LINE_SPACE, 0);
-	lv_obj_set_size(label, cell_w - 4, label_h);
-	lv_obj_set_pos(label, 2, icon_y + ICON_PX + LABEL_GAP);
 	lv_obj_set_clickable(label, false);
+
+	if (code != FOLDER_CODE) {
+		// Editing's "remove from the home" badge: a grey disc with a minus.
+		lv_obj_t *badge = lv_obj_create(cell);
+		lv_obj_remove_style_all(badge);
+		lv_obj_set_size(badge, BADGE_PX, BADGE_PX);
+		lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(badge, lv_color_hex(0x5A5A62), 0);
+		lv_obj_set_style_bg_color(badge, lv_color_hex(0x3A3A40), LV_STATE_PRESSED);
+		lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+		lv_obj_set_scrollable(badge, false);
+		lv_obj_set_clickable(badge, true);
+		lv_obj_set_ext_click_area(badge, 10);
+		lv_obj_add_event_cb(badge, badge_cb, LV_EVENT_SHORT_CLICKED, NULL);
+		lv_obj_t *bar = lv_obj_create(badge);
+		lv_obj_remove_style_all(bar);
+		lv_obj_set_size(bar, 14, 3);
+		lv_obj_set_style_radius(bar, 2, 0);
+		lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+		lv_obj_set_clickable(bar, false);
+		lv_obj_center(bar);
+		lv_obj_set_hidden(badge, true);
+	}
+	cell_geometry(cell);
 
 	static const lv_event_code_t events[] = {LV_EVENT_PRESSED,  LV_EVENT_PRESSING,	  LV_EVENT_RELEASED,
 											 LV_EVENT_PRESS_LOST, LV_EVENT_LONG_PRESSED, LV_EVENT_SHORT_CLICKED};
@@ -1601,7 +1874,7 @@ static bool widget_take_cover(void) {
 }
 
 static void widget_placeholder(void) {
-	lv_image_set_src(w_cover, &icon_menu_music); // 128 px, drawn as it is
+	lv_image_set_src(w_cover, &icon_sbw_music); // the Music icon at the cover's size
 	w_cover_shown = false;
 }
 
@@ -1923,6 +2196,31 @@ static lv_obj_t *plain(lv_obj_t *parent) {
 	return o;
 }
 
+// The caption's two lines, and the icon placed so that icon and caption sit
+// in the middle of the cell together.
+static void caption_geometry(void) {
+	label_h = 2 * (int)lv_font_get_line_height(&LABEL_FONT) + LABEL_LINE_SPACE + LABEL_PAD;
+	icon_y = (cell_h - (ICON_PX + LABEL_GAP + label_h)) / 2;
+	if (icon_y < 0) {
+		icon_y = 0; // large text: the caption may reach a little under the cell
+	}
+}
+
+// Settings -> Appearance -> Text size changed the caption font.
+static void fonts_changed(void) {
+	if (!root) {
+		return;
+	}
+	caption_geometry();
+	for (int c = 0; c <= APP_COUNT; c++) {
+		lv_obj_t *cell = cell_of(code_at(c));
+		if (cell) {
+			cell_geometry(cell);
+		}
+	}
+	layout_all(false);
+}
+
 void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	cfg = config;
 	menu_screen = screen;
@@ -1941,11 +2239,7 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	grid_h = dots_y - 4 - grid_y;
 	cell_w = (W - 2 * SIDE) / COLS;
 	cell_h = grid_h / ROWS;
-	label_h = 2 * (int)lv_font_get_line_height(&font_ui_16) + LABEL_LINE_SPACE;
-	icon_y = (cell_h - (ICON_PX + LABEL_GAP + label_h)) / 2;
-	if (icon_y < 0) {
-		icon_y = 0;
-	}
+	caption_geometry();
 
 	long saved = config_get_int("ui", "sb_wallpaper", SB_WALL_DUSK);
 	wall = saved >= 0 && saved < SB_WALL_COUNT ? (sb_wallpaper_t)saved : SB_WALL_DUSK;
@@ -2001,10 +2295,29 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 		lv_obj_set_style_bg_color(dot[p], lv_color_white(), 0);
 	}
 
+	// While editing: + (icons that are on no page) and Done, side by side.
+	int bar_x = (W - (56 + 12 + 120)) / 2;
+	add_btn = lv_obj_create(root);
+	lv_obj_remove_style_all(add_btn);
+	lv_obj_set_size(add_btn, 56, 40);
+	lv_obj_set_pos(add_btn, bar_x, dots_y - 14);
+	lv_obj_set_style_radius(add_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(add_btn, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(add_btn, 90, 0);
+	lv_obj_set_style_bg_opa(add_btn, 150, LV_STATE_PRESSED);
+	lv_obj_set_scrollable(add_btn, false);
+	lv_obj_add_event_cb(add_btn, add_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_t *plus = lv_image_create(add_btn);
+	lv_image_set_src(plus, &icon_plus);
+	lv_obj_set_style_image_recolor(plus, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(plus, LV_OPA_COVER, 0);
+	lv_obj_center(plus);
+	lv_obj_set_hidden(add_btn, true);
+
 	done_btn = lv_obj_create(root);
 	lv_obj_remove_style_all(done_btn);
 	lv_obj_set_size(done_btn, 120, 40);
-	lv_obj_set_pos(done_btn, (W - 120) / 2, dots_y - 14);
+	lv_obj_set_pos(done_btn, bar_x + 56 + 12, dots_y - 14);
 	lv_obj_set_style_radius(done_btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(done_btn, lv_color_white(), 0);
 	lv_obj_set_style_bg_opa(done_btn, 90, 0);
@@ -2033,6 +2346,8 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	model_load(false);
 	pages_changed();
 	layout_all(false);
+
+	fonts_register_change(fonts_changed);
 
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
 	lv_timer_pause(poll_timer);

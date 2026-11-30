@@ -278,6 +278,10 @@ extern const lv_image_dsc_t icon_heart_line;
 extern const lv_image_dsc_t icon_heart_solid;
 extern const lv_image_dsc_t icon_sb_music;
 extern const lv_image_dsc_t icon_sbm_music;
+extern const lv_image_dsc_t icon_sb_now_playing;
+extern const lv_image_dsc_t icon_sbm_now_playing;
+extern const lv_image_dsc_t icon_sb_music_settings;
+extern const lv_image_dsc_t icon_sbm_music_settings;
 extern const lv_image_dsc_t icon_sb_all;
 extern const lv_image_dsc_t icon_sbm_all;
 extern const lv_image_dsc_t icon_sb_album;
@@ -340,9 +344,6 @@ extern const lv_image_dsc_t icon_sb_dlna;
 extern const lv_image_dsc_t icon_sbm_dlna;
 extern const lv_image_dsc_t icon_sb_dac;
 extern const lv_image_dsc_t icon_sbm_dac;
-extern const lv_image_dsc_t icon_sb_music_settings;
-extern const lv_image_dsc_t icon_sbm_music_settings;
-extern const lv_image_dsc_t icon_sb_audiobook_continue;
-extern const lv_image_dsc_t icon_sbm_audiobook_continue;
+extern const lv_image_dsc_t icon_sbw_music;
 
 #endif // ICONS_H
