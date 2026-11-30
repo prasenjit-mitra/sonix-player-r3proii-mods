@@ -1326,6 +1326,22 @@ static void done_cb(lv_event_t *e) {
 	edit_end();
 }
 
+// The page settling after a swipe. LVGL's own slide takes 400 ms for nearly
+// any distance (half a screen width a second, at most 400 ms), which feels
+// slow for a page; this one is timed by the distance still to go, a full
+// page in 230 ms, the rest of a half-done swipe in under 170 ms.
+#define SNAP_MS_MIN 110
+#define SNAP_MS_MAX 230
+static void snap_speed_cb(lv_event_t *e) {
+	lv_anim_t *a = lv_event_get_param(e);
+	if (!a) {
+		return; // a jump without an animation
+	}
+	int32_t dist = LV_ABS(a->end_value - a->start_value);
+	int32_t ms = SNAP_MS_MIN + (SNAP_MS_MAX - SNAP_MS_MIN) * dist / (W > 0 ? W : 1);
+	lv_anim_set_duration(a, (uint32_t)LV_CLAMP(SNAP_MS_MIN, ms, SNAP_MS_MAX));
+}
+
 static void scroll_cb(lv_event_t *e) {
 	(void)e;
 	int cur = current_page();
@@ -1962,6 +1978,7 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_obj_set_clickable(scroller, true);
 	lv_obj_add_event_cb(scroller, scroll_cb, LV_EVENT_SCROLL, NULL);
 	lv_obj_add_event_cb(scroller, scroll_cb, LV_EVENT_SCROLL_END, NULL);
+	lv_obj_add_event_cb(scroller, snap_speed_cb, LV_EVENT_SCROLL_BEGIN, NULL);
 	lv_obj_add_event_cb(scroller, background_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
 	for (int p = 0; p < MAX_PAGES; p++) {
 		page_obj[p] = plain(scroller);
