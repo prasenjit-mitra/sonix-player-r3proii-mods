@@ -3491,6 +3491,10 @@ static void cover_poll_start(void) {
 // refresh_cover() zeroes both before the buffers are freed.
 const lv_image_dsc_t *player_cover_image(void) { return current_cover.pixels ? &current_cover.dsc : NULL; }
 
+// Changes whenever another picture is put up (our change, for the Springboard
+// widget): the pixel buffer is new each time.
+const void *player_cover_token(void) { return current_cover.pixels; }
+
 const lv_image_dsc_t *player_backdrop_image(void) {
 	return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
 }

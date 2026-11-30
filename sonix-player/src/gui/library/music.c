@@ -246,6 +246,19 @@ const lv_image_dsc_t *music_tile_icon(music_tile_t tile) {
 	return tile >= 0 && tile < MUSIC_TILE_COUNT ? TILES[tile].entry.icon : NULL;
 }
 
+void music_tile_open(music_tile_t tile) {
+	if (tile < 0 || tile >= MUSIC_TILE_COUNT) {
+		return;
+	}
+	// The index lives on the card: with it out, or nothing scanned yet, the
+	// Music page is what says so and offers the scan.
+	if (!gui_card_available() || (!library_scan_running() && library_track_count() == 0)) {
+		switch_screen(music_screen);
+		return;
+	}
+	TILES[tile].entry.action();
+}
+
 void music_rebuild_tiles(void) {
 	if (!tile_grid || !grid_cfg) {
 		return;

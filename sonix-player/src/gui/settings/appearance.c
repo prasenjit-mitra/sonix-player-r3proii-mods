@@ -9,6 +9,7 @@
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/main_menu.h"
+#include "src/gui/shell/springboard.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -58,20 +59,56 @@ static void dynamic_tint_cb(lv_event_t *e) {
 }
 
 // The home page as tiles or as a list (main_menu.h), applied at once.
-static lv_obj_t *home_layout_pill[2]; // grid / list
+static lv_obj_t *home_layout_pill[3]; // grid / list / springboard (ours)
+
+// The Springboard's wallpaper and its reset (our change), shown only with it.
+static lv_obj_t *wallpaper_card;
+static lv_obj_t *wallpaper_pill[SB_WALL_COUNT];
+static lv_obj_t *sb_reset_row;
 
 static void refresh_home_layout_pills(void) {
-	bool list = main_menu_is_list();
-	settingsrow_pill_active(home_layout_pill[0], !list);
+	bool sb = main_menu_is_springboard();
+	bool list = !sb && main_menu_is_list();
+	settingsrow_pill_active(home_layout_pill[0], !sb && !list);
 	settingsrow_pill_active(home_layout_pill[1], list);
+	settingsrow_pill_active(home_layout_pill[2], sb);
+	if (wallpaper_card) {
+		lv_obj_set_hidden(wallpaper_card, !sb);
+		lv_obj_set_hidden(sb_reset_row, !sb);
+		for (int i = 0; i < SB_WALL_COUNT; i++) {
+			settingsrow_pill_active(wallpaper_pill[i], springboard_wallpaper() == (sb_wallpaper_t)i);
+		}
+	}
 }
 
 static void home_layout_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
 	}
-	main_menu_set_list((int)(intptr_t)lv_event_get_user_data(e) == 1);
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	if (which == 2) {
+		main_menu_set_springboard(true);
+	} else {
+		main_menu_set_list(which == 1);
+	}
 	refresh_home_layout_pills();
+}
+
+static void wallpaper_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	springboard_set_wallpaper((sb_wallpaper_t)(intptr_t)lv_event_get_user_data(e));
+	refresh_home_layout_pills();
+}
+
+static void sb_reset_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	springboard_reset_layout();
+	gui_notify_popup(tr("springboard_reset_done"));
 }
 
 static void refresh_text_size_pills(void) {
@@ -341,6 +378,21 @@ void appearance_init(gui_config_t *cfg) {
 	settingsrow_pills(container, "appearance_home_layout", &home_pills);
 	home_layout_pill[0] = settingsrow_pill(home_pills, "appearance_home_grid", 0, home_layout_cb);
 	home_layout_pill[1] = settingsrow_pill(home_pills, "appearance_home_list", 1, home_layout_cb);
+	home_layout_pill[2] = settingsrow_pill(home_pills, "appearance_home_springboard", 2, home_layout_cb);
+
+	lv_obj_t *wall_pills;
+	wallpaper_card = settingsrow_pills(container, "appearance_wallpaper", &wall_pills);
+	static const char *const wall_tags[SB_WALL_COUNT] = {
+		[SB_WALL_DUSK] = "appearance_wallpaper_dusk",
+		[SB_WALL_OCEAN] = "appearance_wallpaper_ocean",
+		[SB_WALL_FOREST] = "appearance_wallpaper_forest",
+		[SB_WALL_GRAPHITE] = "appearance_wallpaper_graphite",
+		[SB_WALL_COVER] = "appearance_wallpaper_cover",
+	};
+	for (int i = 0; i < SB_WALL_COUNT; i++) {
+		wallpaper_pill[i] = settingsrow_pill(wall_pills, wall_tags[i], i, wallpaper_cb);
+	}
+	sb_reset_row = settingsrow_action(container, "springboard_reset", sb_reset_cb, NULL);
 
 	lv_obj_t *text_size_pills;
 	settingsrow_pills(container, "appearance_text_size", &text_size_pills);

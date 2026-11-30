@@ -43,6 +43,11 @@ void topbar_set_library_check(topbar_library_t state);
 // than the one recorded changes nothing.
 void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink);
 
+// The same, with the bar see-through: its glyphs in `ink` straight over the
+// page, for a page with a picture of its own behind the bar (the Springboard
+// home's wallpaper).
+void topbar_tint_clear_on_screen(lv_obj_t *screen, bool on, lv_color_t ink);
+
 // Which page is being shown, so the tint above follows it. Called as each page
 // is loaded.
 void topbar_page_shown(lv_obj_t *screen);

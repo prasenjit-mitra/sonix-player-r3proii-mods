@@ -132,6 +132,9 @@ static lv_color_t tint_bg;
 static lv_color_t tint_ink;
 static bool tint_active;
 static bool tint_held; // topbar_tint_hold()
+// The tint's bar drawn see-through, over a page with a picture of its own
+// (the Springboard home's wallpaper; topbar_tint_clear_on_screen).
+static bool tint_clear;
 static lv_style_t tint_text_style;
 static lv_style_t tint_icon_style;
 
@@ -1109,11 +1112,17 @@ static void tint_apply(void) {
 
 	if (active) {
 		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
+		if (tint_clear) {
+			lv_obj_set_style_bg_opa(top_bar, LV_OPA_TRANSP, 0);
+		} else {
+			lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
+		}
 		lv_style_set_text_color(&tint_text_style, tint_ink);
 		lv_style_set_image_recolor(&tint_icon_style, tint_ink);
 		lv_style_set_image_recolor_opa(&tint_icon_style, LV_OPA_COVER);
 	} else {
 		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_COLOR, 0);
+		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
 		lv_style_remove_prop(&tint_text_style, LV_STYLE_TEXT_COLOR);
 		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR);
 		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR_OPA);
@@ -1172,6 +1181,7 @@ void topbar_set_over_artwork(bool on, bool blur) {
 
 void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink) {
 	if (on) {
+		tint_clear = false;
 		tint_screen = screen;
 		tint_bg = bg;
 		tint_ink = ink;
@@ -1183,6 +1193,15 @@ void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t 
 		tint_page = lv_screen_active();
 	}
 	tint_apply();
+}
+
+void topbar_tint_clear_on_screen(lv_obj_t *screen, bool on, lv_color_t ink) {
+	topbar_tint_on_screen(screen, on, lv_color_black(), ink);
+	if (on) {
+		tint_clear = true;
+		tint_active = false;
+		tint_apply();
+	}
 }
 
 void topbar_page_shown(lv_obj_t *screen) {

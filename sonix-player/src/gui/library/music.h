@@ -50,6 +50,10 @@ bool music_tiles_move_hidden(music_tile_t tile, int position);
 const char *music_tile_tag(music_tile_t tile);
 const lv_image_dsc_t *music_tile_icon(music_tile_t tile);
 
+// Opens what the tile opens, from anywhere (the Springboard home has one icon
+// per tile). With the card out or nothing indexed yet, the Music page instead.
+void music_tile_open(music_tile_t tile);
+
 // The page's tiles made again from the saved order.
 void music_rebuild_tiles(void);
 

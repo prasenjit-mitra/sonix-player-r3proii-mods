@@ -732,6 +732,9 @@ void gui_init(gui_config_t *cfg) {
 	lyricsearch_init(cfg);
 	trackmenu_init(cfg);
 
+	// After every page it can open exists (our change).
+	main_menu_init_springboard(cfg);
+
 	// The leftward swipe that pulls the player in works on the browsing pages
 	// -- menu, library lists, file browser -- but NOT on the settings pages
 	// nor on the queue: there a stray horizontal drag would yank the player

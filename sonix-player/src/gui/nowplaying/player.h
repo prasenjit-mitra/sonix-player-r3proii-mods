@@ -139,6 +139,11 @@ void player_restore_list(const char *const *list, int count, int start_index, bo
 const lv_image_dsc_t *player_cover_image(void);
 const lv_image_dsc_t *player_backdrop_image(void);
 
+// A value that changes each time the player puts up another picture, NULL with
+// none up. For a page that keeps a copy of the cover and wants to know when to
+// take a new one.
+const void *player_cover_token(void);
+
 // Registers a callback run immediately before that artwork is freed, so
 // whoever borrowed it can drop its references first. One at a time; NULL
 // clears it.
