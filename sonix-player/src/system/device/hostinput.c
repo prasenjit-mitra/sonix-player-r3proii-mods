@@ -7,6 +7,10 @@
 //     tap X Y              press and release at (X, Y)
 //     drag X1 Y1 X2 Y2 MS  press, move there over MS milliseconds, release
 //     wait MS              do nothing for MS milliseconds
+//     move X1 Y1 X2 Y2 MS  like drag, but the finger stays down at the end, so
+//                          moves chain into one gesture (a hold is a move that
+//                          stays put)
+//     up                   lift the finger
 //
 // The touches come from a pointer device of their own, so they reach LVGL
 // exactly as a finger on the panel does.
@@ -22,7 +26,7 @@
 #define HOSTINPUT_MAX 64
 
 typedef struct {
-	char kind; // 't' tap, 'd' drag, 'w' wait
+	char kind; // 't' tap, 'd' drag, 'm' move (stays down), 'u' up, 'w' wait
 	int x1, y1, x2, y2, ms;
 } step_t;
 
@@ -48,6 +52,11 @@ static void load_script(void) {
 			s.ms = 120;
 		} else if (sscanf(line, "drag %d %d %d %d %d", &s.x1, &s.y1, &s.x2, &s.y2, &s.ms) == 5) {
 			s.kind = 'd';
+		} else if (sscanf(line, "move %d %d %d %d %d", &s.x1, &s.y1, &s.x2, &s.y2, &s.ms) == 5) {
+			s.kind = 'm';
+		} else if (strncmp(line, "up", 2) == 0) {
+			s.kind = 'u';
+			s.ms = 60;
 		} else if (sscanf(line, "wait %d", &s.ms) == 1) {
 			s.kind = 'w';
 		} else {
@@ -78,16 +87,16 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
 			point.x = s->x1;
 			point.y = s->y1;
 			pressed = t < (uint32_t)s->ms;
-		} else if (s->kind == 'd') {
+		} else if (s->kind == 'd' || s->kind == 'm') {
 			uint32_t ms = s->ms > 0 ? (uint32_t)s->ms : 1;
 			uint32_t k = t > ms ? ms : t;
 			point.x = s->x1 + (int32_t)((int64_t)(s->x2 - s->x1) * k / ms);
 			point.y = s->y1 + (int32_t)((int64_t)(s->y2 - s->y1) * k / ms);
-			pressed = t < ms + 40; // hold at the end briefly, as a finger does
+			pressed = s->kind == 'm' || t < ms + 40; // hold at the end briefly, as a finger does
 		} else {
 			pressed = false;
 		}
-		uint32_t total = (uint32_t)s->ms + (s->kind == 'd' ? 40 : 0) + 60;
+		uint32_t total = (uint32_t)s->ms + (s->kind == 'd' ? 40 : 0) + (s->kind == 'm' ? 0 : 60);
 		if (t >= total) {
 			step_at++;
 			step_start = lv_tick_get();
