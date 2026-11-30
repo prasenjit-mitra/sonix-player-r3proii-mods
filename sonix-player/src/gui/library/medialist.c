@@ -48,24 +48,26 @@ lv_obj_t *medialist_albums_screen;
 #define ROW_PAD 14
 #define THUMB_SIZE 72
 #define QUALITY_GAP 4 // between a title and the badge under it
-// Enough for a screenful of the album grid (three across, a row above and
-// below the screen); a list uses the same pool and simply keeps more rows bound.
-#define ROW_POOL 18
+// Enough for a screenful of the album grid (four across, six rows, and a row
+// above and below the screen). A list binds only the first LIST_BAND of them,
+// as many as it always kept.
+#define ROW_POOL 32
+#define LIST_BAND 18
 // The first twelve of a panel's rows have its own coverloader slots, as they
-// always had; the six the grid added have slots at the end of the table (see
-// coverloader.h).
+// always had; the twenty the grid added have slots at the end of the table
+// (see coverloader.h).
 #define ROW_POOL_OLD 12
 
-// The album grid: covers three across, the name and the artist under each.
-#define GRID_COLS 3
-#define GRID_GAP 10
-#define GRID_PAD 6		 // inside a cell, around the cover and the words
-#define GRID_TEXT_GAP 6	 // between the cover and its name
+// The album grid: covers only, four across, sized so that six rows fill the
+// screen under the title.
+#define GRID_COLS 4
+#define GRID_ROWS 6
+#define GRID_GAP 6
 
 // How many rows are held in RAM for a query-backed list: the twelve on screen
 // plus enough either side that a flick does not fetch on every frame. At about
 // 770 bytes a row this is 36 KB, whatever the size of the library.
-#define WINDOW_ROWS 48
+#define WINDOW_ROWS 64
 
 // The now-playing mark: a short rounded bar down the left edge of the row.
 // It lives INSIDE the row's left padding, so nothing on the row moves to make
@@ -290,6 +292,7 @@ typedef struct {
 	int cell_w;
 	int cell_h;
 	int cover_px;
+	int grid_x; // the grid's left edge in the body: four covers, centred
 	library_list_t kind; // what the name list is listing (albums, artists...)
 
 	// Enough to reload the very same list under a different order, which is
@@ -1180,8 +1183,8 @@ static void row_update_detail(panel_t *p, row_t *row, int index, const char *pat
 	row_update_quality(p, row, path);
 	row_update_duration(row, path);
 
-	// Under a cover in the grid, always: the name alone does not say whose.
-	const char *artist = (p->grid || panel_shows_artist(p)) ? row_artist_at(p, index) : NULL;
+	// Not in the grid, which shows covers alone.
+	const char *artist = (!p->grid && panel_shows_artist(p)) ? row_artist_at(p, index) : NULL;
 	// Inside an album, only a track by someone other than the album's artist.
 	if (artist && p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_ALBUM &&
 		(!artist[0] || strcasecmp(artist, p->album_artist) == 0)) {
@@ -1256,7 +1259,7 @@ static void row_update_selection(panel_t *p, row_t *row, const char *name, const
 	}
 	lv_obj_t *usual = row->menu_btn ? row->menu_btn : row->chevron;
 	if (usual) {
-		if (p->selecting) {
+		if (p->selecting || (p->grid && usual == row->chevron)) { // the grid shows covers alone
 			lv_obj_set_hidden(usual, true);
 		} else {
 			lv_obj_set_hidden(usual, false);
@@ -1845,7 +1848,8 @@ static void row_bind(panel_t *p, row_t *row, int index) {
 	}
 
 	lv_obj_set_hidden(row->button, false);
-	lv_obj_set_pos(row->button, p->grid ? (index % GRID_COLS) * (p->cell_w + GRID_GAP) : 0, row_y(p, index));
+	lv_obj_set_pos(row->button, p->grid ? p->grid_x + (index % GRID_COLS) * (p->cell_w + GRID_GAP) : 0,
+				   row_y(p, index));
 	// An album row is named by its value -- name and key, see library.h -- and
 	// only the name is for reading.
 	char shown[sizeof(((winrow_t *)0)->name)];
@@ -2004,19 +2008,25 @@ static void window_update(panel_t *p) {
 		scroll = 0;
 	}
 
+	// The grid binds the whole pool; a list the band it always had, the rest
+	// of the pool left empty.
+	int band = p->grid ? ROW_POOL : LIST_BAND;
 	int first = row_at_y(p, scroll) - (p->grid ? GRID_COLS : 1);
-	if (first + ROW_POOL > p->count) {
-		first = p->count - ROW_POOL;
+	if (first + band > p->count) {
+		first = p->count - band;
 	}
 	if (first < 0) {
 		first = 0;
 	}
 
-	// index -> widget index % ROW_POOL, so a one-step slide of the band
-	// rebinds exactly one row instead of renaming all of them.
-	for (int i = 0; i < ROW_POOL; i++) {
+	// index -> widget index % band, so a one-step slide of the band rebinds
+	// exactly one row instead of renaming all of them.
+	for (int i = 0; i < band; i++) {
 		int index = first + i;
-		row_bind(p, &p->rows[index % ROW_POOL], index < p->count ? index : -1);
+		row_bind(p, &p->rows[index % band], index < p->count ? index : -1);
+	}
+	for (int i = band; i < ROW_POOL; i++) {
+		row_bind(p, &p->rows[i], -1);
 	}
 
 	// row_bind() is a no-op when a row's index has not moved, so a row whose
@@ -2751,35 +2761,31 @@ static void row_clicked_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // The album grid
 //
-// The same pool of rows, laid out as cells: the cover on top, the name and
-// the artist under it, three across. row_y()/row_at_y() and the bind place
-// them; this only reshapes each row's widgets between the two looks.
+// The same pool of rows, laid out as cells: the cover alone, four across and
+// six rows to a screen. row_y()/row_at_y() and the bind place them; this only
+// reshapes each row's widgets between the two looks.
 // ---------------------------------------------------------------------------
 
 static void row_apply_grid(panel_t *p, row_t *row) {
 	lv_obj_t *b = row->button;
 	if (p->grid) {
+		// The cover alone, filling the cell: no name, no artist, no chevron.
 		lv_obj_set_size(b, p->cell_w, p->cell_h);
 		lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		lv_obj_set_style_pad_all(b, GRID_PAD, 0);
-		lv_obj_set_style_pad_row(b, GRID_TEXT_GAP, 0);
+		lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_set_style_pad_all(b, 0, 0);
+		lv_obj_set_style_pad_row(b, 0, 0);
 		lv_obj_set_size(row->icon, p->cover_px, p->cover_px);
-		lv_obj_set_flex_grow(row->text, 0);
-		lv_obj_set_width(row->text, lv_pct(100));
-		lv_obj_set_style_pad_row(row->text, 2, 0);
-		lv_obj_set_style_text_font(row->label, &font_ui_18, 0);
-		lv_obj_set_height(row->label, lv_font_get_line_height(&font_ui_18));
-		lv_obj_set_style_text_align(row->label, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_style_text_font(row->artist, &font_ui_16, 0);
-		lv_obj_set_height(row->artist, lv_font_get_line_height(&font_ui_16));
-		lv_obj_set_style_text_align(row->artist, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_hidden(row->text, true);
 		if (row->chevron) {
 			lv_obj_set_hidden(row->chevron, true);
 		}
-		// The playing record: a short accent bar in the gap under its cover.
+		// The playing record: a short accent bar along the bottom of its cover.
 		lv_obj_set_size(row->playmark, 40, 4);
-		lv_obj_align(row->playmark, LV_ALIGN_TOP_MID, 0, p->cover_px + 1);
+		lv_obj_align(row->playmark, LV_ALIGN_BOTTOM_MID, 0, -5);
+		// A chosen cover's tick sits on its corner, out of the column.
+		lv_obj_set_ignore_layout(row->check, true);
+		lv_obj_align(row->check, LV_ALIGN_TOP_RIGHT, -4, 4);
 	} else {
 		lv_obj_set_size(b, p->cfg->screen_width - 2 * p->cfg->padding, ROW_HEIGHT);
 		lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
@@ -2790,6 +2796,8 @@ static void row_apply_grid(panel_t *p, row_t *row) {
 		lv_obj_remove_local_style_prop(b, LV_STYLE_PAD_RIGHT, 0);
 		lv_obj_remove_local_style_prop(b, LV_STYLE_PAD_ROW, 0);
 		lv_obj_set_size(row->icon, THUMB_SIZE, THUMB_SIZE);
+		lv_obj_set_hidden(row->text, false);
+		lv_obj_set_ignore_layout(row->check, false);
 		lv_obj_set_flex_grow(row->text, 1);
 		lv_obj_set_style_pad_row(row->text, QUALITY_GAP, 0);
 		lv_obj_set_style_text_font(row->label, &font_ui_24, 0);
@@ -3821,10 +3829,18 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	p->is_tracks = is_tracks;
 	p->slot_base = slot_base;
 	p->slot_extra = slot_extra;
-	p->cell_w = (cfg->screen_width - 2 * cfg->padding - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS;
-	p->cover_px = p->cell_w - 2 * GRID_PAD;
-	p->cell_h = GRID_PAD + p->cover_px + GRID_TEXT_GAP + lv_font_get_line_height(&font_ui_18) + 2 +
-				lv_font_get_line_height(&font_ui_16) + GRID_PAD;
+	{
+		// Square covers, as large as both fit: four across the width, six rows
+		// down the space under the title; the grid is centred across.
+		int body_w = cfg->screen_width - 2 * cfg->padding;
+		int by_w = (body_w - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS;
+		int list_h = cfg->screen_height - settingsrow_content_top(cfg) - cfg->padding;
+		int by_h = (list_h - (GRID_ROWS - 1) * GRID_GAP) / GRID_ROWS;
+		p->cover_px = by_w < by_h ? by_w : by_h;
+		p->cell_w = p->cover_px;
+		p->cell_h = p->cover_px;
+		p->grid_x = (body_w - (GRID_COLS * p->cell_w + (GRID_COLS - 1) * GRID_GAP)) / 2;
+	}
 	p->window_first = -1;
 
 	lv_obj_add_style(p->screen, &theme_style_screen, 0);

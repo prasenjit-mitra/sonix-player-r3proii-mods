@@ -27,10 +27,10 @@
 // album's tracks takes 90; the podcasts on the card take 91..102 for their
 // twelve rows, 103 for the cover at the head of one of them and 104..107 for the
 // episodes being listened to; and the album carousel takes 108..118 -- so the
-// pools never trample each other's requests. 119..136 are the six extra rows
-// each of medialist's three panels gained for the album grid.
+// pools never trample each other's requests. 119..178 are the twenty extra
+// rows each of medialist's three panels gained for the album grid.
 #define COVERLOADER_GRID_BASE 119
-#define COVERLOADER_SLOTS 137
+#define COVERLOADER_SLOTS 179
 #define COVERLOADER_SEARCH_BASE 36
 #define COVERLOADER_SEARCH_COUNT 24
 #define COVERLOADER_AUDIOBOOKS_BASE 60
