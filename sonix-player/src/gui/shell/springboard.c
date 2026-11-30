@@ -69,7 +69,9 @@
 #define FOLDER_COLS 3
 #define FOLDER_MINIS 9
 #define ICON_PX 92
-#define MINI_PX 26
+#define MINI_PX 20
+#define MINI_GAP 6 // between the folder's little icons; with 20 px ones, 10 px of margin round them
+#define FOLDER_OPA 85
 #define LABEL_GAP 3
 #define LABEL_LINE_SPACE (-2) // the two lines of a long caption a little closer
 #define SIDE 8 // the cells' margin; the icons sit (cell_w - ICON_PX) / 2 further in
@@ -957,7 +959,7 @@ static struct {
 } drag = {.pressed = NO_CODE};
 
 static void folder_highlight(bool on) {
-	lv_obj_set_style_bg_opa(folder_box, on ? 150 : 70, 0);
+	lv_obj_set_style_bg_opa(folder_box, on ? 150 : FOLDER_OPA, 0);
 }
 
 static void drag_start(lv_obj_t *cell, int16_t code, lv_point_t at) {
@@ -1352,10 +1354,10 @@ static lv_obj_t *make_cell(int16_t code) {
 		lv_obj_set_size(folder_box, ICON_PX, ICON_PX);
 		lv_obj_set_style_radius(folder_box, 24, 0);
 		lv_obj_set_style_bg_color(folder_box, lv_color_white(), 0);
-		lv_obj_set_style_bg_opa(folder_box, 70, 0);
+		lv_obj_set_style_bg_opa(folder_box, FOLDER_OPA, 0);
 		lv_obj_set_scrollable(folder_box, false);
 		lv_obj_set_clickable(folder_box, false);
-		int gap = 4;
+		int gap = MINI_GAP;
 		int off = (ICON_PX - (3 * MINI_PX + 2 * gap)) / 2;
 		for (int i = 0; i < FOLDER_MINIS; i++) {
 			folder_mini[i] = lv_image_create(folder_box);
