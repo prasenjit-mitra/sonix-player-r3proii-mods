@@ -20,6 +20,7 @@
 #include "src/gui/library/music.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/switcher.h"
@@ -46,7 +47,7 @@
 //
 // The X1600E draws everything in software into an RGB565 framebuffer, so the
 // rule is: nothing is scaled, blurred or clipped while a page moves.
-//   - The icons are 96 px copies made at build time (icon_sb_*), drawn 1:1.
+//   - The icons are 92 px copies made at build time (icon_sb_*), drawn 1:1.
 //   - The gradient wallpapers are LVGL's own vertical gradient: one colour per
 //     row, the cheapest fill there is. The cover wallpaper is made once per
 //     cover, at the screen's size, and then only copied.
@@ -67,10 +68,10 @@
 #define FOLDER_CAP 12
 #define FOLDER_COLS 3
 #define FOLDER_MINIS 9
-#define ICON_PX 96
+#define ICON_PX 92
 #define MINI_PX 26
-#define LABEL_GAP 4
-#define LABEL_H 22
+#define LABEL_GAP 3
+#define LABEL_LINE_SPACE (-2) // the two lines of a long caption a little closer
 #define SIDE 8 // the cells' margin; the icons sit (cell_w - ICON_PX) / 2 further in
 #define FOLDER_CODE 1000
 #define WIDGET_CODE 2000 // the now-playing widget, moved like an icon (two rows high)
@@ -116,8 +117,28 @@ static void open_browse(void) { music_tile_open(MUSIC_TILE_BROWSE); }
 static void open_coverflow(void) { music_tile_open(MUSIC_TILE_COVERFLOW); }
 static void open_smart(void) { music_tile_open(MUSIC_TILE_SMART); }
 
+// The player, as the widget opens it; with nothing loaded there is none to show.
+static void open_now_playing(void) {
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.live && !state.current_file[0]) {
+		gui_notify_popup(tr("quickpanel_no_track"));
+		return;
+	}
+	if (!player_sheet_is_open()) {
+		player_refresh_now_playing();
+		switch_screen(player_screen);
+	}
+}
+
 static const sb_app_t APPS[] = {
+	// The player itself, under Sonix's "continue" play tile.
+	{"np", "springboard_now_playing", &icon_sb_audiobook_continue, &icon_sbm_audiobook_continue, NULL,
+	 open_now_playing},
 	{"mus", "music", &icon_sb_music, &icon_sbm_music, &music_screen, NULL},
+	// The Music page's settings, under the Music tile with Settings' gear on it.
+	{"mset", "springboard_music_settings", &icon_sb_music_settings, &icon_sbm_music_settings,
+	 &musicsettings_screen, NULL},
 	{"all", "music_all_tracks", &icon_sb_all, &icon_sbm_all, NULL, open_all},
 	{"alb", "albums", &icon_sb_album, &icon_sbm_album, NULL, open_albums},
 	{"art", "artists", &icon_sb_artist, &icon_sbm_artist, NULL, open_artists},
@@ -161,9 +182,11 @@ static const sb_app_t APPS[] = {
 // arrangement mentions, join the end of the last page.
 static const char *const DEFAULT_PAGES[] = {
 	"cf,alb,art,pl,pod,tid,qob,nav",
-	"all,aart,gen,yr,fav,mp,sm,brw,rad,abk,fil,met,flp," FOLDER_ID,
+	// Music stays for its search and library settings, though every part of it
+	// has an icon of its own; Now Playing has its place in the dock.
+	"all,aart,gen,yr,fav,mp,sm,brw,rad,abk,fil,met,flp," FOLDER_ID ",mus,mset",
 };
-static const char *const DEFAULT_DOCK = "mus,bk,gb,set";
+static const char *const DEFAULT_DOCK = "np,bk,gb,set";
 static const char *const DEFAULT_FOLDER = "wifi,bt,ap,xfer,sxl,dlna,dac";
 
 // ---------------------------------------------------------------------------
@@ -186,6 +209,7 @@ static int folder_n;
 // Geometry, worked out once from the screen.
 static int W, H;
 static int grid_y, grid_h, cell_w, cell_h, icon_y;
+static int label_h; // two lines of the caption font: a long name wraps, never cut
 static int dock_x, dock_y, dock_w, dock_h;
 static int dots_y;
 
@@ -1352,7 +1376,9 @@ static lv_obj_t *make_cell(int16_t code) {
 	lv_obj_set_style_text_color(label, lv_color_white(), 0);
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-	lv_obj_set_size(label, cell_w - 4, LABEL_H); // one line, with an ellipsis if it is longer
+	// Two lines at most, then an ellipsis; centred, top-aligned under the icon.
+	lv_obj_set_style_text_line_space(label, LABEL_LINE_SPACE, 0);
+	lv_obj_set_size(label, cell_w - 4, label_h);
 	lv_obj_set_pos(label, 2, icon_y + ICON_PX + LABEL_GAP);
 	lv_obj_set_clickable(label, false);
 
@@ -1885,16 +1911,20 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	W = (int)cfg->screen_width;
 	H = (int)cfg->screen_height;
 
-	dock_h = 120;
+	// Every row is the same height and every icon at the same place in its
+	// row, with room under it for a caption of two lines; a one-line caption
+	// leaves the second empty. The spare height goes above and below evenly.
+	dock_h = 112;
 	dock_x = 12;
 	dock_w = W - 24;
-	dock_y = H - 12 - dock_h;
-	dots_y = dock_y - 26;
-	grid_y = cfg->top_bar_height + 6;
-	grid_h = dots_y - 6 - grid_y;
+	dock_y = H - 8 - dock_h;
+	dots_y = dock_y - 16;
+	grid_y = cfg->top_bar_height;
+	grid_h = dots_y - 4 - grid_y;
 	cell_w = (W - 2 * SIDE) / COLS;
 	cell_h = grid_h / ROWS;
-	icon_y = (cell_h - (ICON_PX + LABEL_GAP + LABEL_H)) / 2;
+	label_h = 2 * (int)lv_font_get_line_height(&font_ui_16) + LABEL_LINE_SPACE;
+	icon_y = (cell_h - (ICON_PX + LABEL_GAP + label_h)) / 2;
 	if (icon_y < 0) {
 		icon_y = 0;
 	}

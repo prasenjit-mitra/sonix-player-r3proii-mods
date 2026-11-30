@@ -340,5 +340,9 @@ extern const lv_image_dsc_t icon_sb_dlna;
 extern const lv_image_dsc_t icon_sbm_dlna;
 extern const lv_image_dsc_t icon_sb_dac;
 extern const lv_image_dsc_t icon_sbm_dac;
+extern const lv_image_dsc_t icon_sb_music_settings;
+extern const lv_image_dsc_t icon_sbm_music_settings;
+extern const lv_image_dsc_t icon_sb_audiobook_continue;
+extern const lv_image_dsc_t icon_sbm_audiobook_continue;
 
 #endif // ICONS_H
