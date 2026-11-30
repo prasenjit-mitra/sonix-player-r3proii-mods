@@ -48,8 +48,8 @@ lv_obj_t *medialist_albums_screen;
 #define ROW_PAD 14
 #define THUMB_SIZE 72
 #define QUALITY_GAP 4 // between a title and the badge under it
-// Enough for a screenful of the album grid (four across, six rows, and a row
-// above and below the screen). A list binds only the first LIST_BAND of them,
+// Enough for a screenful of the album grid (four across, up to six rows, and
+// a row above and below the screen). A list binds only the first LIST_BAND of them,
 // as many as it always kept.
 #define ROW_POOL 32
 #define LIST_BAND 18
@@ -58,11 +58,12 @@ lv_obj_t *medialist_albums_screen;
 // (see coverloader.h).
 #define ROW_POOL_OLD 12
 
-// The album grid: covers only, four across, sized so that six rows fill the
-// screen under the title.
+// The album grid: covers only, four across, as wide as the page allows. It
+// starts at the rows' own left edge and stops short of the A-Z strip on the
+// right, so the strip never sits on a cover.
 #define GRID_COLS 4
-#define GRID_ROWS 6
 #define GRID_GAP 6
+#define GRID_STRIP_ROOM 4 // between the last cover and the A-Z strip
 
 // How many rows are held in RAM for a query-backed list: the twelve on screen
 // plus enough either side that a flick does not fetch on every frame. At about
@@ -2761,8 +2762,7 @@ static void row_clicked_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // The album grid
 //
-// The same pool of rows, laid out as cells: the cover alone, four across and
-// six rows to a screen. row_y()/row_at_y() and the bind place them; this only
+// The same pool of rows, laid out as cells: the cover alone, four across. row_y()/row_at_y() and the bind place them; this only
 // reshapes each row's widgets between the two looks.
 // ---------------------------------------------------------------------------
 
@@ -3830,16 +3830,15 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	p->slot_base = slot_base;
 	p->slot_extra = slot_extra;
 	{
-		// Square covers, as large as both fit: four across the width, six rows
-		// down the space under the title; the grid is centred across.
-		int body_w = cfg->screen_width - 2 * cfg->padding;
-		int by_w = (body_w - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS;
-		int list_h = cfg->screen_height - settingsrow_content_top(cfg) - cfg->padding;
-		int by_h = (list_h - (GRID_ROWS - 1) * GRID_GAP) / GRID_ROWS;
-		p->cover_px = by_w < by_h ? by_w : by_h;
+		// Square covers, four across everything from the rows' left edge (the
+		// body starts at the padding) to just short of the A-Z strip, which
+		// stands INDEX_BAR_WIDTH wide, 2 px in from the screen's right edge.
+		int right = cfg->screen_width - 2 - INDEX_BAR_WIDTH - GRID_STRIP_ROOM;
+		int span = right - cfg->padding;
+		p->cover_px = (span - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS;
 		p->cell_w = p->cover_px;
 		p->cell_h = p->cover_px;
-		p->grid_x = (body_w - (GRID_COLS * p->cell_w + (GRID_COLS - 1) * GRID_GAP)) / 2;
+		p->grid_x = 0;
 	}
 	p->window_first = -1;
 
