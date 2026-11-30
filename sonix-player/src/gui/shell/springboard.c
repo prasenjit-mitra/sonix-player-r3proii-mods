@@ -46,7 +46,7 @@
 //
 // The X1600E draws everything in software into an RGB565 framebuffer, so the
 // rule is: nothing is scaled, blurred or clipped while a page moves.
-//   - The icons are 80 px copies made at build time (icon_sb_*), drawn 1:1.
+//   - The icons are 96 px copies made at build time (icon_sb_*), drawn 1:1.
 //   - The gradient wallpapers are LVGL's own vertical gradient: one colour per
 //     row, the cheapest fill there is. The cover wallpaper is made once per
 //     cover, at the screen's size, and then only copied.
@@ -67,11 +67,11 @@
 #define FOLDER_CAP 12
 #define FOLDER_COLS 3
 #define FOLDER_MINIS 9
-#define ICON_PX 80
-#define MINI_PX 22
-#define LABEL_GAP 6
+#define ICON_PX 96
+#define MINI_PX 26
+#define LABEL_GAP 4
 #define LABEL_H 22
-#define SIDE 16
+#define SIDE 8 // the cells' margin; the icons sit (cell_w - ICON_PX) / 2 further in
 #define FOLDER_CODE 1000
 #define WIDGET_CODE 2000 // the now-playing widget, moved like an icon (two rows high)
 #define NO_CODE (-1)
@@ -204,6 +204,7 @@ static lv_obj_t *folder_cell;
 static lv_obj_t *folder_box;
 static lv_obj_t *folder_mini[FOLDER_MINIS];
 static lv_obj_t *w_box; // the widget
+static int widget_x(void);
 
 // Where the widget is: a page, and the first of the two rows it takes there
 // ([ui] sb_widget = "page,row").
@@ -612,7 +613,7 @@ static void layout_all(bool animate) {
 	}
 	if (drag_code != WIDGET_CODE && w_box) {
 		reparent_in_place(w_box, page_obj[widget_page]);
-		move_to(w_box, SIDE, widget_row * cell_h + 4, animate);
+		move_to(w_box, widget_x(), widget_row * cell_h + 4, animate);
 	}
 	// The dragged icon and the dock stay above the pages.
 	if (drag_code != NO_CODE) {
@@ -1325,7 +1326,7 @@ static lv_obj_t *make_cell(int16_t code) {
 		folder_box = lv_obj_create(cell);
 		lv_obj_remove_style_all(folder_box);
 		lv_obj_set_size(folder_box, ICON_PX, ICON_PX);
-		lv_obj_set_style_radius(folder_box, 20, 0);
+		lv_obj_set_style_radius(folder_box, 24, 0);
 		lv_obj_set_style_bg_color(folder_box, lv_color_white(), 0);
 		lv_obj_set_style_bg_opa(folder_box, 70, 0);
 		lv_obj_set_scrollable(folder_box, false);
@@ -1431,12 +1432,15 @@ static lv_obj_t *widget_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv
 	return b;
 }
 
+// The widget's left edge: in line with the first column's icons, not the cells.
+static int widget_x(void) { return SIDE + (cell_w - ICON_PX) / 2; }
+
 static void widget_build(lv_obj_t *page) {
-	int ww = W - 2 * SIDE;
+	int ww = W - 2 * widget_x();
 	int wh = 2 * cell_h - 16;
 	w_box = lv_obj_create(page);
 	lv_obj_remove_style_all(w_box);
-	lv_obj_set_pos(w_box, SIDE, 4);
+	lv_obj_set_pos(w_box, widget_x(), 4);
 	lv_obj_set_size(w_box, ww, wh);
 	lv_obj_set_style_radius(w_box, WIDGET_RADIUS, 0);
 	lv_obj_set_style_bg_color(w_box, lv_color_white(), 0);
@@ -1881,7 +1885,7 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	W = (int)cfg->screen_width;
 	H = (int)cfg->screen_height;
 
-	dock_h = 108;
+	dock_h = 120;
 	dock_x = 12;
 	dock_w = W - 24;
 	dock_y = H - 12 - dock_h;
