@@ -3797,11 +3797,14 @@ static void update_fav_button(void) {
 	// filled one keeps the yellow, which is the same on every page of the
 	// player and is what says "favourite" rather than "here is the album's
 	// colour again".
+	//
+	// A heart rather than Sonix's star (our change): the star is the rating's
+	// now, and a favourite is a heart, red when it is one.
 	if (starred) {
-		lv_image_set_src(fav_btn_icon, &icon_star_filled);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
+		lv_image_set_src(fav_btn_icon, &icon_heart_solid);
+		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(0xFF, 0x3B, 0x5C), 0);
 	} else {
-		lv_image_set_src(fav_btn_icon, &icon_star);
+		lv_image_set_src(fav_btn_icon, &icon_heart_line);
 		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);

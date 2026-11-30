@@ -426,8 +426,9 @@ static void refresh_now_playing_card(void) {
 	} else {
 		fav = state.current_file[0] && library_fav_contains(state.current_file);
 	}
-	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
-	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
+	// A heart, as on the player (our change): red when it is a favourite.
+	lv_image_set_src(np_star_icon, fav ? &icon_heart_solid : &icon_heart_line);
+	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(0xFF, 0x3B, 0x5C) : lv_color_make(150, 150, 150), 0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
 
 	refresh_repeat_icon();

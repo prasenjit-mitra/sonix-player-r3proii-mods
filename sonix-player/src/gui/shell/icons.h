@@ -274,5 +274,7 @@ extern const lv_image_dsc_t icon_menu_smart_never;
 extern const lv_image_dsc_t icon_menu_navidrome;
 extern const lv_image_dsc_t icon_view_grid;
 extern const lv_image_dsc_t icon_view_list;
+extern const lv_image_dsc_t icon_heart_line;
+extern const lv_image_dsc_t icon_heart_solid;
 
 #endif // ICONS_H
