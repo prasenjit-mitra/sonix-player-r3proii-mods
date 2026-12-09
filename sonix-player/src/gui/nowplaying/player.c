@@ -13,6 +13,8 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/lyricsearch.h"
+#include "src/gui/nowplaying/ratingstrip.h"
+#include "src/gui/shell/indic.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/confirm.h"
@@ -373,6 +375,11 @@ static double view_length;
 // button wears its white disc there (it has to stand out against artwork);
 // on the plain no-cover panel it is flat, like prev and next.
 static bool chrome_over_cover;
+// What was asked for, before the e-ink look had its say: under it there is no
+// blurred artwork and the page is paper, so the chrome is never the light
+// kind. Kept so it comes back as it was when the look goes off.
+static bool over_cover_wanted;
+static bool lyrics_look_on;
 
 // While a station connects, stop, previous and next are greyed out and do
 // nothing: the connection is on its way, and pulling it down or starting the
@@ -799,7 +806,7 @@ bool player_queue_position(int *position, int *count) {
 	return true;
 }
 
-static void update_queue_position(void) {
+static void update_queue_position_raw(void) {
 	if (!queue_position_label) {
 		return;
 	}
@@ -824,6 +831,44 @@ static void update_queue_position(void) {
 		return;
 	}
 	lv_label_set_text_fmt(queue_position_label, "%d/%d", (int)playlist_current_entry() + 1, count);
+}
+
+static bool playing_local_file(const device_state_t *state);
+
+// The format line as update_format_label_raw() wrote it, before the queue
+// position is put in front of it.
+static char format_raw[64];
+
+// With the stars under the bar (ratingstrip.h) the queue position gives them
+// its place there and moves to the format line, ahead of the format:
+// "1/115 · 16/44.1 FLAC". Without them -- a stream, a station, a book -- it
+// stays where it was.
+static void compose_format_line(void) {
+	if (!format_label || !queue_position_label) {
+		return;
+	}
+	const char *queue = lv_label_get_text(queue_position_label);
+	bool stars = ratingstrip_visible();
+	lv_obj_set_hidden(queue_position_label, stars);
+	char line[sizeof(format_raw) + 32];
+	if (stars && queue && queue[0]) {
+		snprintf(line, sizeof(line), format_raw[0] ? "%s  \xC2\xB7  %s" : "%s", queue, format_raw);
+	} else {
+		snprintf(line, sizeof(line), "%s", format_raw);
+	}
+	if (strcmp(line, lv_label_get_text(format_label)) != 0) {
+		lv_label_set_text(format_label, line);
+	}
+}
+
+static void update_queue_position(void) {
+	update_queue_position_raw();
+	// The stars stand for the file playing, when it is one from the card: the
+	// ratings are kept in the library's index, which knows nothing else.
+	device_state_t state;
+	device_state_get(&state);
+	ratingstrip_set_track(playing_local_file(&state) ? state.current_file : NULL);
+	compose_format_line();
 }
 
 // Works out view_start and view_length for playback at `position` in a file
@@ -958,6 +1003,17 @@ static void cover_show(bool have_cover) {
 }
 
 static void set_over_cover(bool on) {
+	over_cover_wanted = on;
+	// The e-ink look (theme.h): the page a reader's, paper-white with ink,
+	// with no blurred artwork behind the controls.
+	if (theme_eink_mode()) {
+		on = false;
+		if (player_menu) {
+			lv_obj_set_style_bg_image_opa(player_menu, LV_OPA_TRANSP, 0);
+		}
+	} else if (player_menu && !lyrics_look_on) {
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
+	}
 	chrome_over_cover = on;
 
 	lv_obj_t *const text_objs[] = {song_title_label, elapsed_label, remaining_label};
@@ -1009,6 +1065,14 @@ static void set_over_cover(bool on) {
 	if (play_btn_icon) {
 		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+	}
+
+	// The bar's empty part: white at a third over artwork and in the dark
+	// theme, ink at a third on the light pages (the e-ink paper among them),
+	// where white at a third is no line at all.
+	if (progress_slider) {
+		lv_obj_set_style_bg_color(progress_slider, on || theme()->dark ? lv_color_white() : theme()->text_primary,
+								  LV_PART_MAIN);
 	}
 
 	// The floating chevron parks over the artwork's top-left corner.
@@ -1173,7 +1237,7 @@ static void paint_alt_tint(void) {
 		// colour depends on whether there is artwork behind them, not on the
 		// theme alone, and a second copy of that rule here would be a second
 		// place for it to go out of date.
-		set_over_cover(chrome_over_cover);
+		set_over_cover(over_cover_wanted);
 		update_fav_button(); // which owns the star's colour in both arrangements
 		paint_transport_tint();
 		wave_drawn = -1;
@@ -1346,10 +1410,14 @@ static int studio_cover_size;
 // ---------------------------------------------------------------------------
 
 #define LYRICS_FADE_PX 56
-#define LYRICS_LINE_GAP 16
-#define LYRICS_DIM_OPA LV_OPA_40
+#define LYRICS_LINE_GAP 20
+#define LYRICS_DIM_OPA 90 // the lines not being sung: white at about a third
+#define LYRICS_GLOW_MS 260 // a line lighting up, or going back to dim
+// Where the sung line rests: this far down the column, in hundredths, as in
+// Apple Music, so more of what is coming shows than of what has gone.
+#define LYRICS_ANCHOR_PCT 30
 #define LYRICS_USER_HOLD_MS 4000
-#define LYRICS_STEP_MS 320 // one line moving up into the middle
+#define LYRICS_STEP_MS 480 // one line gliding up into its place
 #define LYRICS_SLIDE_MS 220
 // The page comes or goes once the finger has carried it this fraction of the
 // way; short of it, it goes back.
@@ -1392,9 +1460,12 @@ static int lyrics_view_h;
 // Timed lines have room above the first and below the last, so either can be
 // brought to the middle; untimed ones read from the top.
 static void lyrics_pad(void) {
-	int around = lyrics_cur.synced ? lyrics_view_h / 2 - 20 : LYRICS_FADE_PX / 2;
-	lv_obj_set_style_pad_top(lyrics_view, around, 0);
-	lv_obj_set_style_pad_bottom(lyrics_view, lyrics_cur.synced ? around : LYRICS_FADE_PX, 0);
+	// Synced, the first line can come down to the resting place and the last
+	// one up to it.
+	int top = lyrics_cur.synced ? lyrics_view_h * LYRICS_ANCHOR_PCT / 100 - 20 : LYRICS_FADE_PX / 2;
+	int bottom = lyrics_cur.synced ? lyrics_view_h * (100 - LYRICS_ANCHOR_PCT) / 100 - 20 : LYRICS_FADE_PX;
+	lv_obj_set_style_pad_top(lyrics_view, top < 0 ? 0 : top, 0);
+	lv_obj_set_style_pad_bottom(lyrics_view, bottom < 0 ? 0 : bottom, 0);
 }
 
 // An A8 mask the size of the column, opaque but for a ramp at the top and at
@@ -1471,11 +1542,17 @@ static void lyrics_fill(void) {
 
 	for (int i = 0; i < lyrics_cur.count; i++) {
 		lv_obj_t *line = lv_label_create(lyrics_view);
-		lv_label_set_text(line, lyrics_cur.lines[i].text[0] ? lyrics_cur.lines[i].text : " ");
+		// Hindi's short i drawn before its consonant (indic.h).
+		char *visual = indic_visual(lyrics_cur.lines[i].text);
+		lv_label_set_text(line, visual ? visual : lyrics_cur.lines[i].text[0] ? lyrics_cur.lines[i].text : " ");
+		free(visual);
 		lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(line, lv_pct(100));
-		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_style_text_font(line, &font_ui_26, 0);
+		// Apple Music's look (asked for by the user on 2026-12-09): big bold
+		// words against the left edge, the sung line lit and the rest dim.
+		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_LEFT, 0);
+		lv_obj_set_style_text_font(line, &font_ui_30_bold, 0);
+		lv_obj_set_style_text_line_space(line, 2, 0);
 		lv_obj_set_style_text_opa(line, lyrics_cur.synced ? LYRICS_DIM_OPA : LV_OPA_COVER, 0);
 		lv_obj_set_event_bubble(line, true);
 		lv_obj_set_clickable(line, false);
@@ -1577,7 +1654,9 @@ static void lyrics_centre(lv_obj_t *label) {
 	lv_obj_get_coords(label, &line_area);
 	lv_obj_get_coords(lyrics_view, &view_area);
 	int32_t from = lv_obj_get_scroll_y(lyrics_view);
-	int32_t to = from + (line_area.y1 + line_area.y2) / 2 - (view_area.y1 + view_area.y2) / 2;
+	// The line's first row at the resting place, LYRICS_ANCHOR_PCT down.
+	int32_t rest = view_area.y1 + (view_area.y2 - view_area.y1) * LYRICS_ANCHOR_PCT / 100;
+	int32_t to = from + line_area.y1 + 20 - rest;
 	if (to < 0) {
 		to = 0;
 	}
@@ -1592,22 +1671,34 @@ static void lyrics_centre(lv_obj_t *label) {
 	lv_anim_set_exec_cb(&a, lyrics_scroll_exec);
 	lv_anim_set_values(&a, from, to);
 	lv_anim_set_duration(&a, LYRICS_STEP_MS);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
 	lv_anim_start(&a);
 }
+
+static void lyrics_opa_exec(void *obj, int32_t v) { lv_obj_set_style_text_opa(obj, (lv_opa_t)v, 0); }
 
 static void lyrics_paint_line(int index, bool lit) {
 	if (!lyrics_view || index < 0 || index >= (int)lv_obj_get_child_count(lyrics_view)) {
 		return;
 	}
 	lv_obj_t *label = lv_obj_get_child(lyrics_view, index);
-	// Unlit, the line wears the column's colour (see lyrics_look()).
-	if (lit) {
-		lv_obj_set_style_text_color(label, chrome_accent(), 0);
-	} else {
-		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
+	// Lit or not, the line wears the column's colour (see lyrics_look()); the
+	// sung one is simply all there, and it brightens rather than jumps.
+	lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
+	lv_opa_t want = lit ? LV_OPA_COVER : LYRICS_DIM_OPA;
+	lv_opa_t now = lv_obj_get_style_text_opa(label, 0);
+	lv_anim_delete(label, lyrics_opa_exec);
+	if (now == want || !lyrics_on_screen()) {
+		lv_obj_set_style_text_opa(label, want, 0);
+		return;
 	}
-	lv_obj_set_style_text_opa(label, lit ? LV_OPA_COVER : LYRICS_DIM_OPA, 0);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, label);
+	lv_anim_set_exec_cb(&a, lyrics_opa_exec);
+	lv_anim_set_values(&a, now, want);
+	lv_anim_set_duration(&a, LYRICS_GLOW_MS);
+	lv_anim_start(&a);
 }
 
 static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
@@ -1667,6 +1758,9 @@ static void lyrics_scroll_cb(lv_event_t *e) {
 // The blurred sleeve the words sit on: Studio's own, or the one made for the
 // other two arrangements. NULL while there is none.
 static const lv_image_dsc_t *lyrics_backdrop(void) {
+	if (theme_eink_mode()) {
+		return NULL; // the words in ink on the paper
+	}
 	if (layout_studio_now) {
 		return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
 	}
@@ -1690,8 +1784,6 @@ static void lyrics_head_sync(void) {
 // processor cannot keep up with. Only with a picture to show; without one the
 // page keeps its own background, whole, and the words take the theme's
 // colours.
-static bool lyrics_look_on;
-
 static void lyrics_look(bool on) {
 	if (layout_studio_now) {
 		on = false; // Studio is the look already
@@ -2385,7 +2477,7 @@ static void lyrics_build(void) {
 	lv_obj_set_flex_flow(lyrics_view, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(lyrics_view, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_row(lyrics_view, LYRICS_LINE_GAP, 0);
-	lv_obj_set_style_pad_hor(lyrics_view, 8, 0);
+	lv_obj_set_style_pad_hor(lyrics_view, 24, 0);
 	lv_obj_set_scroll_dir(lyrics_view, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(lyrics_view, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_add_event_cb(lyrics_view, lyrics_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
@@ -3519,7 +3611,7 @@ static void player_refresh_theme(void) {
 	cover_set_backdrop_light(false);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
-	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
+	set_over_cover(over_cover_wanted); // repaints the play disc for the new palette
 	update_repeat_button();
 	update_speed_button();
 
@@ -3922,7 +4014,7 @@ static void fav_btn_event_cb(lv_event_t *e) {
 }
 
 // The format line, the way the stock player writes it: "16/44.1 FLAC".
-static void update_format_label(const device_state_t *state) {
+static void update_format_label_raw(const device_state_t *state) {
 	// The mark beside it in Studio, which is the same question asked of the
 	// stream rather than of the library. Here because this is where the format
 	// line is worked out, and the two say one thing between them.
@@ -4033,6 +4125,14 @@ static void update_format_label(const device_state_t *state) {
 
 	int bits = audio_get_stream_bits();
 	lv_label_set_text_fmt(format_label, "%d/%g %s", bits > 0 ? bits : 16, state->stream_sample_rate / 1000.0, name);
+}
+
+static void update_format_label(const device_state_t *state) {
+	update_format_label_raw(state);
+	if (format_label) {
+		snprintf(format_raw, sizeof(format_raw), "%s", lv_label_get_text(format_label));
+		compose_format_line();
+	}
 }
 
 // The speed setting of what is playing: an episode has its own, apart from the
@@ -5379,6 +5479,9 @@ void player_init(gui_config_t *cfg) {
 	// one row of equals.
 	lv_obj_set_style_text_font(queue_position_label, &font_ui_18, 0);
 	lv_obj_set_align(queue_position_label, LV_ALIGN_CENTER);
+
+	// The track's stars, in the queue position's place (ratingstrip.h).
+	ratingstrip_create(below_slider_group);
 
 	// Transport: prev, play/pause, next -- with the repeat toggle parked on
 	// the left, out of the way of the transport controls.

@@ -31,6 +31,7 @@ bool chargescreen_mark(int mark) {
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
+#include "src/gui/shell/eink.h"
 #include "src/system/core/config.h"
 #include "src/system/core/respath.h"
 #include "src/system/device/axpcharge.h"
@@ -238,10 +239,27 @@ typedef struct {
 	uint8_t r, g, b;
 } rgb_t;
 
-static const rgb_t OUTLINE = {255, 255, 255};
-static const rgb_t FILL = {1, 219, 17};
-static const rgb_t BOLT = {255, 204, 0};
-static const rgb_t TEXT = {255, 255, 255};
+static rgb_t OUTLINE = {255, 255, 255};
+static rgb_t FILL = {1, 219, 17};
+static rgb_t BOLT = {255, 204, 0};
+static rgb_t TEXT = {255, 255, 255};
+
+// The e-ink look (eink.h, Appearance > E-ink display) reaches this screen too
+// (the user, 2026-12-09): the page is paper and the battery is drawn in ink, as
+// a reader shows its own charging screen, and the finished page then goes
+// through the same filter as the interface -- greys or muted colour, grain.
+static eink_mode_t eink_kind = EINK_OFF;
+
+static void charge_palette(void) {
+	long kind = config_get_int("ui", "eink", EINK_OFF);
+	eink_kind = kind > EINK_OFF && kind < EINK_MODE_COUNT ? (eink_mode_t)kind : EINK_OFF;
+	if (eink_kind != EINK_OFF) {
+		OUTLINE = (rgb_t){0, 0, 0};
+		TEXT = (rgb_t){0, 0, 0};
+		BOLT = (rgb_t){0, 0, 0};
+		FILL = (rgb_t){1, 219, 17}; // green on colour paper, a grey on the greyscale one
+	}
+}
 
 // Pixels per icon unit for the battery on a 480-pixel-wide screen, and the
 // bolt's height as a share of the body's.
@@ -421,8 +439,10 @@ static void draw_text(const canvas_t *cv, const char *text, int px, int cx, int 
 }
 
 static void draw_page(const canvas_t *cv, int percent) {
+	// Black, or paper (white, before the filter makes it paper) under e-ink.
+	int ground = eink_kind != EINK_OFF ? 0xFF : 0;
 	for (int y = 0; y < cv->h; y++) {
-		memset(cv->mem + (size_t)y * cv->stride, 0, (size_t)cv->w * (cv->bpp / 8));
+		memset(cv->mem + (size_t)y * cv->stride, ground, (size_t)cv->w * (cv->bpp / 8));
 		if (cv->bpp == 32) {
 			for (int x = 0; x < cv->w; x++) {
 				cv->mem[(size_t)y * cv->stride + (size_t)x * 4 + 3] = 0xFF;
@@ -522,6 +542,9 @@ static void paint(int percent) {
 	}
 	canvas_t cv = {fb_mem, (int)fb_var.xres, (int)fb_var.yres, fb_stride, (int)fb_var.bits_per_pixel};
 	draw_page(&cv, percent);
+	if (cv.bpp == 16) {
+		eink_filter_pixels((uint16_t *)fb_mem, cv.w, cv.h, fb_stride, eink_kind);
+	}
 	size_t page = (size_t)fb_stride * fb_var.yres;
 	if (fb_pages == 2) {
 		memcpy(fb_mem + page, fb_mem, page);
@@ -755,6 +778,7 @@ void chargescreen_run_if_wanted(void) {
 		fprintf(stderr, "charge: no usable framebuffer\n");
 	}
 	font_open();
+	charge_palette();
 	brightness = configured_brightness();
 	led(CHARGE_LED_RED);
 	apply_charge_limit();

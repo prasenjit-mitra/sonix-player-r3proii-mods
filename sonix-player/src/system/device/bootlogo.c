@@ -18,7 +18,7 @@
 #define MTD_DEVICE "/dev/mtd5"
 #define MARKER_OFFSET "0x20000"
 #define MARKER_LENGTH 13 // "theme:T,aA,cC"
-#define ACCENT_COUNT 6
+#define ACCENT_COUNT 7 // with red, ours: its logos and the script's "6) accent=red" ship with the mods
 
 #define MARKER_READ_FILE "/tmp/.bootlogo_marker"
 #define MARKER_WRITE_FILE "/tmp/.bootlogo_marker_new"
@@ -175,7 +175,7 @@ void bootlogo_follow(bool dark, int accent) {
 }
 
 // The colour names in the theme logos' file names, in ACCENT_COLORS' order.
-static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink"};
+static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink", "red"};
 
 static bool show_file(const char *path) {
 	if (access(path, R_OK) != 0) {

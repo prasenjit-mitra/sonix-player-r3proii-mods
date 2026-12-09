@@ -1,4 +1,5 @@
 #include "springboard.h"
+#include "src/gui/shell/scrolltext.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/streaming/navidromepage.h"
 #include "src/gui/streaming/podcastpage.h"
@@ -227,6 +229,59 @@ static int grid_y, grid_h, cell_w, cell_h, icon_y;
 static int label_h; // two lines of the caption font: a long name wraps, never cut
 static int dock_x, dock_y, dock_w, dock_h;
 static int dots_y;
+
+// The home's own ink: white over the wallpaper, and black on the paper of the
+// e-ink look (theme_eink_mode()), where there is no wallpaper. Everything the
+// home drew white -- captions, the widget, the dock, the dots -- is drawn
+// with this, and swapped by sb_ink_refresh() when the look changes.
+static lv_color_t sb_ink(void) { return theme_eink_mode() ? lv_color_black() : lv_color_white(); }
+static lv_color_t sb_ink_was; // the ink the home was last drawn in
+static void sb_ink_refresh(void);
+
+// The home's frosted panels -- the widget, the dock, the folder, the edit
+// buttons -- are white at a low opacity over the wallpaper. On the e-ink
+// paper they are solid cards in the theme's card colour instead.
+// Each is listed with its own opacity, to have it back when the look is off.
+#define SB_PANELS 12
+static struct {
+	lv_obj_t *obj;
+	lv_opa_t opa;
+} sb_panels[SB_PANELS];
+
+static void sb_panel_paint(lv_obj_t *obj, lv_opa_t opa) {
+	if (theme_eink_mode()) {
+		// A solid card in the theme's own card colour, as the Music tiles and
+		// the list rows are on the paper: no border (the user, 2026-12-09, after
+		// first an ink outline and then a grey one).
+		lv_obj_set_style_bg_color(obj, theme()->surface, 0);
+		lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_set_style_bg_color(obj, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(obj, opa, 0);
+	}
+	lv_obj_set_style_border_width(obj, 0, 0);
+}
+
+static void sb_panel_deleted_cb(lv_event_t *e) {
+	lv_obj_t *obj = lv_event_get_target(e);
+	for (int i = 0; i < SB_PANELS; i++) {
+		if (sb_panels[i].obj == obj) {
+			sb_panels[i].obj = NULL;
+		}
+	}
+}
+
+static void sb_panel(lv_obj_t *obj, lv_opa_t opa) {
+	for (int i = 0; i < SB_PANELS; i++) {
+		if (!sb_panels[i].obj) {
+			sb_panels[i].obj = obj;
+			sb_panels[i].opa = opa;
+			lv_obj_add_event_cb(obj, sb_panel_deleted_cb, LV_EVENT_DELETE, NULL);
+			break;
+		}
+	}
+	sb_panel_paint(obj, opa);
+}
 
 static lv_obj_t *root;	   // the whole home, over the classic tiles
 static lv_obj_t *wall_img; // the blurred cover, behind everything
@@ -940,7 +995,7 @@ static void folder_open(void) {
 	lv_obj_t *title = lv_label_create(fo_overlay);
 	lv_label_set_text(title, tr(FOLDER_TAG));
 	lv_obj_set_style_text_font(title, &font_ui_28, 0);
-	lv_obj_set_style_text_color(title, lv_color_white(), 0);
+	lv_obj_set_style_text_color(title, sb_ink(), 0);
 	lv_obj_set_width(title, pw);
 	lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_pos(title, px, py - 52);
@@ -950,8 +1005,8 @@ static void folder_open(void) {
 	lv_obj_set_pos(fo_panel, px, py);
 	lv_obj_set_size(fo_panel, pw, ph);
 	lv_obj_set_style_radius(fo_panel, 36, 0);
-	lv_obj_set_style_bg_color(fo_panel, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(fo_panel, 64, 0);
+	lv_obj_set_style_bg_color(fo_panel, sb_ink(), 0);
+	sb_panel(fo_panel, 64);
 	lv_obj_set_scrollable(fo_panel, false);
 	lv_obj_set_clickable(fo_panel, true);
 
@@ -1015,7 +1070,11 @@ static struct {
 } drag = {.pressed = NO_CODE};
 
 static void folder_highlight(bool on) {
-	lv_obj_set_style_bg_opa(folder_box, on ? 150 : FOLDER_OPA, 0);
+	if (on) {
+		lv_obj_set_style_bg_opa(folder_box, 150, 0);
+	} else {
+		sb_panel_paint(folder_box, FOLDER_OPA);
+	}
 }
 
 static void drag_start(lv_obj_t *cell, int16_t code, lv_point_t at) {
@@ -1450,7 +1509,7 @@ static void add_open(void) {
 	lv_obj_t *title = lv_label_create(add_overlay);
 	lv_label_set_text(title, tr("springboard_add"));
 	lv_obj_set_style_text_font(title, &font_ui_28, 0);
-	lv_obj_set_style_text_color(title, lv_color_white(), 0);
+	lv_obj_set_style_text_color(title, sb_ink(), 0);
 	lv_obj_set_width(title, W);
 	lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_pos(title, 0, grid_y + 8);
@@ -1480,7 +1539,7 @@ static void add_open(void) {
 		lv_obj_t *label = lv_label_create(item);
 		lv_label_set_text(label, tr(APPS[code].tag));
 		lv_obj_set_style_text_font(label, &LABEL_FONT, 0);
-		lv_obj_set_style_text_color(label, lv_color_white(), 0);
+		lv_obj_set_style_text_color(label, sb_ink(), 0);
 		lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 		lv_obj_set_style_text_line_space(label, LABEL_LINE_SPACE, 0);
@@ -1621,8 +1680,8 @@ static lv_obj_t *make_cell(int16_t code) {
 		lv_obj_remove_style_all(folder_box);
 		lv_obj_set_size(folder_box, ICON_PX, ICON_PX);
 		lv_obj_set_style_radius(folder_box, ICON_RADIUS, 0);
-		lv_obj_set_style_bg_color(folder_box, lv_color_white(), 0);
-		lv_obj_set_style_bg_opa(folder_box, FOLDER_OPA, 0);
+		lv_obj_set_style_bg_color(folder_box, sb_ink(), 0);
+		sb_panel(folder_box, FOLDER_OPA);
 		lv_obj_set_scrollable(folder_box, false);
 		lv_obj_set_clickable(folder_box, false);
 		int gap = MINI_GAP;
@@ -1641,7 +1700,7 @@ static lv_obj_t *make_cell(int16_t code) {
 	lv_obj_t *label = lv_label_create(cell);
 	lv_label_set_text(label, tr(code == FOLDER_CODE ? FOLDER_TAG : APPS[code].tag));
 	lv_obj_set_style_text_font(label, &LABEL_FONT, 0);
-	lv_obj_set_style_text_color(label, lv_color_white(), 0);
+	lv_obj_set_style_text_color(label, sb_ink(), 0);
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	// Two lines at most, then an ellipsis; centred, top-aligned under the icon.
@@ -1665,7 +1724,7 @@ static lv_obj_t *make_cell(int16_t code) {
 		lv_obj_remove_style_all(bar);
 		lv_obj_set_size(bar, 14, 3);
 		lv_obj_set_style_radius(bar, 2, 0);
-		lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
+		lv_obj_set_style_bg_color(bar, sb_ink(), 0);
 		lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
 		lv_obj_set_clickable(bar, false);
 		lv_obj_center(bar);
@@ -1730,7 +1789,7 @@ static lv_obj_t *widget_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv
 	lv_obj_remove_style_all(b);
 	lv_obj_set_size(b, 64, 64);
 	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(b, lv_color_white(), 0);
+	lv_obj_set_style_bg_color(b, sb_ink(), 0);
 	lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_bg_opa(b, 60, LV_STATE_PRESSED);
 	lv_obj_set_scrollable(b, false);
@@ -1738,9 +1797,9 @@ static lv_obj_t *widget_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv
 	lv_obj_add_event_cb(b, cb, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_t *icon = lv_image_create(b);
 	lv_image_set_src(icon, glyph);
-	lv_obj_set_style_image_recolor(icon, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor(icon, sb_ink(), 0);
 	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
-	lv_obj_set_style_image_recolor(icon, lv_color_white(), LV_STATE_DISABLED);
+	lv_obj_set_style_image_recolor(icon, sb_ink(), LV_STATE_DISABLED);
 	lv_obj_center(icon);
 	lv_obj_set_clickable(icon, false);
 	if (icon_out) {
@@ -1760,8 +1819,8 @@ static void widget_build(lv_obj_t *page) {
 	lv_obj_set_pos(w_box, widget_x(), 4);
 	lv_obj_set_size(w_box, ww, wh);
 	lv_obj_set_style_radius(w_box, WIDGET_RADIUS, 0);
-	lv_obj_set_style_bg_color(w_box, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(w_box, 56, 0);
+	lv_obj_set_style_bg_color(w_box, sb_ink(), 0);
+	sb_panel(w_box, 56);
 	lv_obj_set_scrollable(w_box, false);
 	lv_obj_set_clickable(w_box, true);
 	lv_obj_add_event_cb(w_box, widget_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -1788,7 +1847,7 @@ static void widget_build(lv_obj_t *page) {
 	int tw = ww - tx - 16;
 	w_title = lv_label_create(w_box);
 	lv_obj_set_style_text_font(w_title, &font_ui_24_bold, 0);
-	lv_obj_set_style_text_color(w_title, lv_color_white(), 0);
+	lv_obj_set_style_text_color(w_title, sb_ink(), 0);
 	lv_label_set_long_mode(w_title, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_align(w_title, LV_TEXT_ALIGN_LEFT, 0);
 	lv_obj_set_size(w_title, tw, 70); // two lines of the bold 24
@@ -1797,13 +1856,17 @@ static void widget_build(lv_obj_t *page) {
 
 	w_artist = lv_label_create(w_box);
 	lv_obj_set_style_text_font(w_artist, &font_ui_20, 0);
-	lv_obj_set_style_text_color(w_artist, lv_color_white(), 0);
+	lv_obj_set_style_text_color(w_artist, sb_ink(), 0);
 	lv_obj_set_style_text_opa(w_artist, 200, 0);
-	lv_label_set_long_mode(w_artist, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_align(w_artist, LV_TEXT_ALIGN_LEFT, 0);
-	lv_obj_set_width(w_artist, tw);
+	// One line that scrolls when the name is longer than the box, after a
+	// pause to read its start, like the player's title (scrolltext.h). It used
+	// to wrap, and a long artist name ran on down over the buttons; the user
+	// asked for it to scroll (2026-12-09).
+	lv_obj_set_size(w_artist, tw, lv_font_get_line_height(&font_ui_20));
 	lv_obj_set_pos(w_artist, tx, 22 + 72);
 	lv_obj_set_clickable(w_artist, false);
+	scrolltext_apply(w_artist);
 
 	lv_obj_t *row = lv_obj_create(w_box);
 	lv_obj_remove_style_all(row);
@@ -1911,7 +1974,7 @@ static void widget_refresh(bool force) {
 	}
 	if (force || strcmp(artist, w_last_artist) != 0) {
 		lv_snprintf(w_last_artist, sizeof(w_last_artist), "%s", artist);
-		lv_label_set_text(w_artist, artist);
+		scrolltext_set(w_artist, artist);
 	}
 	if (force || flags != w_last_flags) {
 		w_last_flags = flags;
@@ -2125,6 +2188,20 @@ static void wallpaper_update_cover(void) {
 }
 
 static void wallpaper_apply(void) {
+	if (theme_eink_mode()) {
+		// Paper: no gradient, no cover, nothing for the dots to work on.
+		lv_obj_set_style_bg_grad(root, NULL, 0);
+		lv_obj_set_style_bg_color(root, theme()->screen_bg, 0);
+		lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_opa(wall_low, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_grad(wall_low, NULL, 0);
+		lv_obj_set_hidden(wall_img, true);
+		lv_image_set_src(wall_img, NULL);
+		free(wall_buf);
+		wall_buf = NULL;
+		lv_obj_invalidate(root);
+		return;
+	}
 	wallpaper_gradient(wall);
 	if (wall == SB_WALL_COVER) {
 		wall_cover_dirty = true;
@@ -2292,7 +2369,7 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 		dot[p] = plain(dots_box);
 		lv_obj_set_size(dot[p], 9, 9);
 		lv_obj_set_style_radius(dot[p], LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_color(dot[p], lv_color_white(), 0);
+		lv_obj_set_style_bg_color(dot[p], sb_ink(), 0);
 	}
 
 	// While editing: + (icons that are on no page) and Done, side by side.
@@ -2302,14 +2379,14 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_obj_set_size(add_btn, 56, 40);
 	lv_obj_set_pos(add_btn, bar_x, dots_y - 14);
 	lv_obj_set_style_radius(add_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(add_btn, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(add_btn, 90, 0);
+	lv_obj_set_style_bg_color(add_btn, sb_ink(), 0);
+	sb_panel(add_btn, 90);
 	lv_obj_set_style_bg_opa(add_btn, 150, LV_STATE_PRESSED);
 	lv_obj_set_scrollable(add_btn, false);
 	lv_obj_add_event_cb(add_btn, add_cb, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_t *plus = lv_image_create(add_btn);
 	lv_image_set_src(plus, &icon_plus);
-	lv_obj_set_style_image_recolor(plus, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor(plus, sb_ink(), 0);
 	lv_obj_set_style_image_recolor_opa(plus, LV_OPA_COVER, 0);
 	lv_obj_center(plus);
 	lv_obj_set_hidden(add_btn, true);
@@ -2319,15 +2396,15 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_obj_set_size(done_btn, 120, 40);
 	lv_obj_set_pos(done_btn, bar_x + 56 + 12, dots_y - 14);
 	lv_obj_set_style_radius(done_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(done_btn, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(done_btn, 90, 0);
+	lv_obj_set_style_bg_color(done_btn, sb_ink(), 0);
+	sb_panel(done_btn, 90);
 	lv_obj_set_style_bg_opa(done_btn, 150, LV_STATE_PRESSED);
 	lv_obj_set_scrollable(done_btn, false);
 	lv_obj_add_event_cb(done_btn, done_cb, LV_EVENT_SHORT_CLICKED, NULL);
 	lv_obj_t *done_label = lv_label_create(done_btn);
 	lv_label_set_text(done_label, tr("done"));
 	lv_obj_set_style_text_font(done_label, &font_ui_20_bold, 0);
-	lv_obj_set_style_text_color(done_label, lv_color_white(), 0);
+	lv_obj_set_style_text_color(done_label, sb_ink(), 0);
 	lv_obj_center(done_label);
 	lv_obj_set_hidden(done_btn, true);
 
@@ -2335,8 +2412,8 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_obj_set_pos(dock_bg, dock_x, dock_y);
 	lv_obj_set_size(dock_bg, dock_w, dock_h);
 	lv_obj_set_style_radius(dock_bg, 32, 0);
-	lv_obj_set_style_bg_color(dock_bg, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(dock_bg, 56, 0);
+	lv_obj_set_style_bg_color(dock_bg, sb_ink(), 0);
+	sb_panel(dock_bg, 56);
 
 	for (int i = 0; i < APP_COUNT; i++) {
 		app_cell[i] = make_cell((int16_t)i);
@@ -2353,6 +2430,49 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_timer_pause(poll_timer);
 	lv_obj_add_event_cb(screen, screen_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(screen, screen_cb, LV_EVENT_SCREEN_UNLOAD_START, NULL);
+	sb_ink_was = sb_ink();
+	theme_register_refresh(sb_ink_refresh);
+}
+
+// Every colour the home set to the old ink, set to the new one.
+
+static void sb_ink_swap(lv_obj_t *obj, lv_color_t from, lv_color_t to) {
+	static const lv_style_prop_t PROPS[] = {LV_STYLE_TEXT_COLOR, LV_STYLE_BG_COLOR, LV_STYLE_IMAGE_RECOLOR};
+	static const lv_style_selector_t SELS[] = {0, LV_STATE_PRESSED, LV_STATE_DISABLED};
+	for (size_t i = 0; i < sizeof(PROPS) / sizeof(PROPS[0]); i++) {
+		for (size_t k = 0; k < sizeof(SELS) / sizeof(SELS[0]); k++) {
+			lv_style_value_t v;
+			if (lv_obj_get_local_style_prop(obj, PROPS[i], &v, SELS[k]) == LV_STYLE_RES_FOUND &&
+				lv_color_eq(v.color, from)) {
+				v.color = to;
+				lv_obj_set_local_style_prop(obj, PROPS[i], v, SELS[k]);
+			}
+		}
+	}
+	uint32_t n = lv_obj_get_child_count(obj);
+	for (uint32_t c = 0; c < n; c++) {
+		sb_ink_swap(lv_obj_get_child(obj, (int32_t)c), from, to);
+	}
+}
+
+static void sb_ink_refresh(void) {
+	if (!root) {
+		return;
+	}
+	lv_color_t now = sb_ink();
+	for (int i = 0; i < SB_PANELS; i++) {
+		if (sb_panels[i].obj) {
+			sb_panel_paint(sb_panels[i].obj, sb_panels[i].opa);
+		}
+	}
+	if (!lv_color_eq(now, sb_ink_was)) {
+		sb_ink_swap(menu_screen, sb_ink_was, now);
+		sb_ink_was = now;
+	}
+	if (active) {
+		topbar_tint_clear_on_screen(menu_screen, true, now);
+		wallpaper_apply();
+	}
 }
 
 void springboard_set_active(bool on) {
@@ -2361,7 +2481,7 @@ void springboard_set_active(bool on) {
 	}
 	active = on;
 	lv_obj_set_hidden(root, !on);
-	topbar_tint_clear_on_screen(menu_screen, on, lv_color_white());
+	topbar_tint_clear_on_screen(menu_screen, on, sb_ink());
 	if (on) {
 		wallpaper_apply();
 		widget_refresh(true);
@@ -2383,6 +2503,19 @@ void springboard_set_active(bool on) {
 }
 
 bool springboard_active(void) { return active; }
+
+void springboard_home_swipe(void) {
+	if (!root || !active) {
+		return;
+	}
+	if (fo_overlay) {
+		folder_close();
+	} else if (editing) {
+		edit_end();
+	} else {
+		lv_obj_scroll_to_x(scroller, 0, LV_ANIM_ON);
+	}
+}
 
 void springboard_reset_layout(void) {
 	if (!root) {

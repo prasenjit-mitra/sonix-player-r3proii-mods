@@ -6,6 +6,11 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/playlistpage.h"
+#include "src/gui/nowplaying/ratingcard.h"
+#include "src/gui/nowplaying/trackmenu.h"
+#include "src/gui/shell/popover.h"
+#include "src/gui/shell/toast.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverflow_cap.h"
 #include "src/gui/nowplaying/coverflow_span.h"
@@ -1159,14 +1164,53 @@ typedef struct {
 	// the library lock held, and library_track_duration() takes the same,
 	// non-recursive lock.
 	lv_obj_t *duration[CF_BACK_ROWS];
+	// And its stars (a gold one and the number), on rated tracks only, the
+	// same as in the library lists. Asked for by the user on 2026-12-09.
+	lv_obj_t *rating[CF_BACK_ROWS];
 	char *path[CF_BACK_ROWS];
 } track_fill_t;
+
+// The track each row stands for, and its name, for the long-press menu.
+// Replaced whenever the card is filled again.
+static char *back_path[CF_BACK_ROWS];
+static char *back_name[CF_BACK_ROWS];
+static lv_obj_t *back_rating[CF_BACK_ROWS]; // each row's stars (track_fill_t.rating)
+
+// A row's stars from the index: the gold one and "4.5", or nothing when the
+// track has no rating.
+static void back_show_rating(lv_obj_t *rating, const char *path) {
+	if (!rating) {
+		return;
+	}
+	int halves = path ? library_track_rating(path) : 0;
+	if (halves <= 0) {
+		lv_obj_set_hidden(rating, true);
+		return;
+	}
+	lv_obj_t *number = lv_obj_get_child(rating, 1);
+	if (halves % 2) {
+		lv_label_set_text_fmt(number, "%d.5", halves / 2);
+	} else {
+		lv_label_set_text_fmt(number, "%d", halves / 2);
+	}
+	lv_obj_set_hidden(rating, false);
+}
+
+void coverflow_rating_changed(const char *path) {
+	for (int i = 0; path && i < CF_BACK_ROWS; i++) {
+		if (back_path[i] && back_rating[i] && strcmp(back_path[i], path) == 0) {
+			back_show_rating(back_rating[i], path);
+		}
+	}
+}
 
 // The track's length on the right of its row, as the scan stored it (the same
 // lookup and format as the library lists since 1.3.3). Hidden when the scan could
 // not read it: no length is better than a wrong "0:00".
 static void back_fill_durations(track_fill_t *fill) {
 	for (int i = 0; i < fill->written; i++) {
+		back_show_rating(fill->rating[i], fill->path[i]);
+		back_rating[i] = fill->rating[i];
 		long seconds = fill->path[i] ? library_track_duration(fill->path[i]) : -1;
 		if (seconds > 0 && fill->duration[i]) {
 			char text[16];
@@ -1174,9 +1218,105 @@ static void back_fill_durations(track_fill_t *fill) {
 			lv_label_set_text(fill->duration[i], text);
 			lv_obj_set_hidden(fill->duration[i], false);
 		}
-		free(fill->path[i]);
+		// Kept for the row's long-press menu (back_row_menu_cb).
+		back_path[i] = fill->path[i];
 		fill->path[i] = NULL;
 	}
+}
+
+static void back_rows_forget(void) {
+	for (int i = 0; i < CF_BACK_ROWS; i++) {
+		free(back_path[i]);
+		free(back_name[i]);
+		back_path[i] = NULL;
+		back_name[i] = NULL;
+		back_rating[i] = NULL;
+	}
+}
+
+// The long-press menu on a row: the same actions as a track's menu in the
+// library lists (medialist.c), minus "Show album" -- the card is the album.
+// Asked for by the user on 2026-12-09.
+static int menu_row = -1;
+
+static const char *menu_track(void) {
+	return menu_row >= 0 && menu_row < CF_BACK_ROWS ? back_path[menu_row] : NULL;
+}
+
+static void menu_fav_action(void *user) {
+	(void)user;
+	const char *path = menu_track();
+	if (path) {
+		library_fav_toggle(path, back_name[menu_row] ? back_name[menu_row] : "", "");
+	}
+}
+
+static void menu_queue_action(void *user) {
+	(void)user;
+	const char *path = menu_track();
+	if (path && playlist_enqueue(path)) {
+		device_state_queue_changed();
+		toast_success("added_to_the_queue");
+	}
+}
+
+// The playlist picker and the details are pages: the sheet sits over every
+// page, so it is put away first and the page comes up where it can be seen.
+static void menu_playlist_action(void *user) {
+	(void)user;
+	const char *path = menu_track();
+	if (path) {
+		char keep[1024];
+		snprintf(keep, sizeof(keep), "%s", path);
+		coverflow_close();
+		playlistpage_add_track(keep);
+	}
+}
+
+static void menu_rate_action(void *user) {
+	(void)user;
+	const char *path = menu_track();
+	if (path) {
+		ratingcard_open(path, back_name[menu_row] ? back_name[menu_row] : "");
+	}
+}
+
+static void menu_details_action(void *user) {
+	(void)user;
+	const char *path = menu_track();
+	if (path) {
+		char keep[1024];
+		snprintf(keep, sizeof(keep), "%s", path);
+		coverflow_close();
+		trackmenu_details_open(keep);
+	}
+}
+
+static void back_row_menu_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	if (index < 0 || index >= CF_BACK_ROWS || !back_path[index]) {
+		return;
+	}
+	// The lift that ends this press would otherwise arrive as a click and
+	// play the track.
+	lv_indev_t *indev = lv_indev_active();
+	if (indev) {
+		lv_indev_wait_release(indev);
+	}
+	menu_row = index;
+	popover_item_t items[5];
+	int n = 0;
+	items[n++] = (popover_item_t){
+		library_fav_contains(back_path[index]) ? "remove_from_favourites" : "medialist_add_to_favourites",
+		menu_fav_action, NULL};
+	items[n++] = (popover_item_t){"add_to_queue", menu_queue_action, NULL};
+	items[n++] = (popover_item_t){"add_to_playlist", menu_playlist_action, NULL};
+	items[n++] = (popover_item_t){"rate_track", menu_rate_action, NULL};
+	items[n++] = (popover_item_t){"details", menu_details_action, NULL};
+	popover_show(lv_event_get_current_target(e), items, n);
 }
 
 static void track_clicked_cb(lv_event_t *e) {
@@ -1223,6 +1363,8 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_clickable(row, true);
 	lv_obj_add_event_cb(row, track_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(number - 1));
+	lv_obj_add_event_cb(row, back_row_menu_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)(number - 1));
+	back_name[number - 1] = name && name[0] ? strdup(name) : NULL;
 
 	// The running number stands in for the artwork the rows do not carry.
 	lv_obj_t *num = lv_label_create(row);
@@ -1240,6 +1382,30 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_style_text_color(label, theme()->text_primary, 0);
 	lv_obj_set_style_text_font(label, &font_ui_20, 0);
 	lv_label_set_text(label, name ? name : "");
+
+	// The stars, before the length; filled in with it (back_fill_durations).
+	lv_obj_t *rating = lv_obj_create(row);
+	lv_obj_remove_style_all(rating);
+	lv_obj_set_size(rating, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(rating, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(rating, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(rating, 3, 0);
+	lv_obj_set_scrollable(rating, false);
+	lv_obj_set_clickable(rating, false);
+	lv_obj_set_event_bubble(rating, true);
+	lv_obj_t *star = lv_image_create(rating);
+	lv_image_set_src(star, &icon_star_filled);
+	lv_obj_set_size(star, 16, 16);
+	lv_image_set_inner_align(star, LV_IMAGE_ALIGN_STRETCH);
+	lv_obj_set_style_image_recolor(star, lv_color_make(0xF5, 0xB4, 0x00), 0);
+	lv_obj_set_style_image_recolor_opa(star, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(star, false);
+	lv_obj_t *stars = lv_label_create(rating);
+	lv_label_set_text(stars, "");
+	lv_obj_add_style(stars, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(stars, &font_ui_18, 0);
+	lv_obj_set_hidden(rating, true);
+	fill->rating[number - 1] = rating;
 
 	// The length, against the right edge; the title is cut before it. Before
 	// the hairline, which has to stay the row's last child (see back_fill).
@@ -1274,6 +1440,7 @@ static void back_close_index(void) {
 static void back_fill(const char *album) {
 	lv_obj_clean(back_list);
 	back_close_index();
+	back_rows_forget();
 	snprintf(back_album, sizeof(back_album), "%s", album ? album : "");
 	char shown[sizeof(back_album)];
 	library_album_title(back_album, shown, sizeof(shown));
@@ -1886,6 +2053,19 @@ static void sheet_drag_end(void) {
 
 	sheet_open = open;
 	sheet_slide_to(open ? 0 : sheet_h, true);
+}
+
+bool coverflow_is_open(void) { return sheet && !lv_obj_is_hidden(sheet); }
+
+lv_obj_t *coverflow_sheet_obj(void) { return sheet; }
+
+void coverflow_close(void) {
+	if (!coverflow_is_open()) {
+		return;
+	}
+	sheet_dragging = false;
+	sheet_open = false;
+	sheet_park();
 }
 
 void coverflow_open(void) {

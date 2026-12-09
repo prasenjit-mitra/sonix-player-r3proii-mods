@@ -54,5 +54,15 @@ void coverflow_attach_edge(lv_obj_t *grid, gui_config_t *cfg);
 // lifts, so every handler on the Musica grid has to ask -- otherwise the sheet
 // comes up with Generi or Esplora opened behind it.
 bool coverflow_drag_active(void);
+// The sheet is up (or on its way); the home swipe puts it away without a slide.
+bool coverflow_is_open(void);
+void coverflow_close(void);
+
+// The sheet itself, for the home swipe to move with the finger.
+lv_obj_t *coverflow_sheet_obj(void);
+
+// A track's rating changed (the rating card): its row on the turned-round
+// cover shows the new one.
+void coverflow_rating_changed(const char *path);
 
 #endif /* COVERFLOW_H */

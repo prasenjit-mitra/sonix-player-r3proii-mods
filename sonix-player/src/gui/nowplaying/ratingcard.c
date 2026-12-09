@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/coverflow.h"
+#include "src/gui/nowplaying/ratingstrip.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -17,7 +19,6 @@
 #define STAR_GAP 6
 #define ROW_W (5 * STAR_CELL + 4 * STAR_GAP)
 #define CLEAR_ZONE 10  // this close to the row's left edge is no stars at all
-#define CLOSE_AFTER_MS 450 // long enough to see what it was given
 
 // The stars' gold, on either theme.
 #define STAR_ON lv_color_make(0xF5, 0xB4, 0x00)
@@ -28,7 +29,6 @@ static lv_obj_t *value_label;
 static lv_obj_t *fills[5]; // the gold part of each star: no width, half or all of it
 static char card_path[1024];
 static int card_value;	   // half stars, 0..LIBRARY_RATING_MAX
-static lv_timer_t *close_timer;
 
 static void paint(void) {
 	for (int i = 0; i < 5; i++) {
@@ -46,10 +46,6 @@ static void paint(void) {
 }
 
 static void close_card(void) {
-	if (close_timer) {
-		lv_timer_delete(close_timer);
-		close_timer = NULL;
-	}
 	if (veil) {
 		lv_obj_delete(veil); // the card goes with it
 		veil = NULL;
@@ -57,22 +53,16 @@ static void close_card(void) {
 	}
 }
 
-static void close_timer_cb(lv_timer_t *t) {
-	(void)t;
-	close_timer = NULL; // a repeat count of one deletes it after this call
-	close_card();
-}
-
-static void save_and_close(int value) {
+// Kept at once, and the card stays up: Done closes it (the user, 2026-12-09:
+// it used to close by itself the moment a star was given).
+static void save(int value) {
 	if (!library_set_track_rating(card_path, value)) {
 		return;
 	}
 	card_value = value;
+	ratingstrip_changed(card_path);
+	coverflow_rating_changed(card_path);
 	paint();
-	if (!close_timer) {
-		close_timer = lv_timer_create(close_timer_cb, CLOSE_AFTER_MS, NULL);
-		lv_timer_set_repeat_count(close_timer, 1);
-	}
 }
 
 // Half stars from where the finger is along the row: the left half of a star
@@ -100,20 +90,22 @@ static int value_at(lv_obj_t *row) {
 static void row_cb(lv_event_t *e) {
 	lv_obj_t *row = lv_event_get_current_target(e);
 	lv_event_code_t code = lv_event_get_code(e);
-	if (close_timer) {
-		return; // already given, and closing
-	}
 	if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
 		card_value = value_at(row);
 		paint();
 	} else if (code == LV_EVENT_RELEASED) {
-		save_and_close(value_at(row));
+		save(value_at(row));
 	}
 }
 
 static void clear_cb(lv_event_t *e) {
 	(void)e;
-	save_and_close(0);
+	save(0);
+}
+
+static void done_cb(lv_event_t *e) {
+	(void)e;
+	close_card();
 }
 
 static void veil_cb(lv_event_t *e) {
@@ -131,6 +123,26 @@ static lv_obj_t *star_image(lv_obj_t *parent, const lv_image_dsc_t *src, lv_colo
 	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 	lv_obj_set_clickable(img, false);
 	return img;
+}
+
+// A pill button: the theme's quiet grey, or the accent for the one that ends
+// the card.
+static void card_button(lv_obj_t *parent, const char *text, bool primary, lv_event_cb_t cb) {
+	lv_obj_t *btn = lv_btn_create(parent);
+	lv_obj_set_size(btn, 140, 48);
+	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	if (primary) {
+		lv_obj_add_style(btn, &theme_style_accent_bg, 0);
+	} else {
+		lv_obj_set_style_bg_color(btn, theme()->surface_pressed, 0);
+	}
+	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *label = lv_label_create(btn);
+	lv_label_set_text(label, text);
+	lv_obj_set_style_text_color(label, primary ? lv_color_white() : theme()->text_primary, 0);
+	lv_obj_set_style_text_font(label, &font_ui_20, 0);
+	lv_obj_center(label);
 }
 
 void ratingcard_open(const char *path, const char *title) {
@@ -214,18 +226,17 @@ void ratingcard_open(const char *path, const char *title) {
 	lv_obj_add_style(hint, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(hint, &font_ui_18, 0);
 
-	lv_obj_t *clear = lv_btn_create(card);
-	lv_obj_set_size(clear, LV_SIZE_CONTENT, 48);
-	lv_obj_set_style_pad_hor(clear, 22, 0);
-	lv_obj_set_style_radius(clear, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(clear, 0, 0);
-	lv_obj_set_style_bg_color(clear, theme()->surface_pressed, 0);
-	lv_obj_add_event_cb(clear, clear_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *clear_label = lv_label_create(clear);
-	lv_label_set_text(clear_label, tr("rating_clear"));
-	lv_obj_set_style_text_color(clear_label, theme()->text_primary, 0);
-	lv_obj_set_style_text_font(clear_label, &font_ui_20, 0);
-	lv_obj_center(clear_label);
+	// Clear takes the rating away and leaves the card up; Done closes it.
+	lv_obj_t *buttons = lv_obj_create(card);
+	lv_obj_remove_style_all(buttons);
+	lv_obj_set_size(buttons, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(buttons, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(buttons, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(buttons, 16, 0);
+	lv_obj_set_style_pad_top(buttons, 4, 0);
+	lv_obj_set_scrollable(buttons, false);
+	card_button(buttons, tr("rating_clear"), false, clear_cb);
+	card_button(buttons, tr("done"), true, done_cb);
 
 	paint();
 }

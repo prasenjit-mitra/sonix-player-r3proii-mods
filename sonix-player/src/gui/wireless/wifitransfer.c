@@ -543,6 +543,7 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	// for a server should not be left by a gesture that can happen while
 	// scrolling. The chevron is the way out, and it asks first.
 	switcher_set_back_guard(wifitransfer_screen, back_guard);
+	switcher_mark_leave_guard(wifitransfer_screen);
 
 	theme_register_refresh(refresh_accent);
 

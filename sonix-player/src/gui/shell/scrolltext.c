@@ -1,4 +1,5 @@
 #include "scrolltext.h"
+#include "src/gui/shell/indic.h"
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/animpark.h"
@@ -510,14 +511,20 @@ void scrolltext_set(lv_obj_t *label, const char *text) {
 	if (!text) {
 		text = "";
 	}
+	// Hindi's short i drawn before its consonant (indic.h), before the
+	// comparison, so the same words still count as the same.
+	char *visual = indic_visual(text);
+	if (visual) {
+		text = visual;
+	}
 	char *line = one_line(text);
 	if (label_shows(label, line)) {
 		if (line != text) {
 			free(line);
 		}
+		free(visual);
 		return; // same words: leave the animation where it is
 	}
-
 	// A new text scrolls from its start, wherever the old one had got to.
 	fade_label_t *entry = fade_entry(label);
 	if (entry) {
@@ -533,4 +540,5 @@ void scrolltext_set(lv_obj_t *label, const char *text) {
 	if (line != text) {
 		free(line);
 	}
+	free(visual);
 }

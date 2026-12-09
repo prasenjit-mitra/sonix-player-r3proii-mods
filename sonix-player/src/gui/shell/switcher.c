@@ -549,7 +549,26 @@ static struct {
 	lv_obj_t *screen;
 	bool (*handler)(void);
 	bool (*peek)(void); // will the step back stay on this page?
+	bool leaving;		 // the guard protects leaving the page; the home swipe asks it too
 } back_guards[BACK_GUARDS_MAX];
+
+void switcher_mark_leave_guard(lv_obj_t *screen) {
+	for (int i = 0; i < BACK_GUARDS_MAX; i++) {
+		if (back_guards[i].screen == screen) {
+			back_guards[i].leaving = true;
+		}
+	}
+}
+
+bool switcher_leave_guard_holds(void) {
+	lv_obj_t *active = lv_screen_active();
+	for (int i = 0; i < BACK_GUARDS_MAX; i++) {
+		if (back_guards[i].screen == active && back_guards[i].leaving && back_guards[i].handler) {
+			return back_guards[i].handler();
+		}
+	}
+	return false;
+}
 
 void switcher_set_back_guard(lv_obj_t *screen, bool (*handler)(void)) {
 	if (!screen) {

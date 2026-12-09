@@ -13,7 +13,8 @@
 //     theme:T,aA,cC
 //
 //   T  1 light, 2 dark
-//   A  the accent, 0-5, the index into theme.c's ACCENT_COLORS
+//   A  the accent, 0-6, the index into theme.c's ACCENT_COLORS (6, red, is
+//      ours: the mods ship its two logos and a boot script that reads 6)
 //   C  1 when BOOTLOGO_CUSTOM_FILE is the logo to show
 //
 // The first seven bytes are the stock firmware's own marker, which its script

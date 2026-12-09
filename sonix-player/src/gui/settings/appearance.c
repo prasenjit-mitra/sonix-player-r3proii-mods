@@ -8,6 +8,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/shell/corners.h"
+#include "src/gui/shell/eink.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/springboard.h"
 #include "src/gui/shell/settingsrow.h"
@@ -28,6 +29,14 @@ static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
+static lv_obj_t *eink_pill[EINK_MODE_COUNT]; // off / greyscale / colour (ours)
+// What the e-ink look sets aside while it is on, greyed out then (the user,
+// 2026-12-09: "clicking it changes nothing"): the theme and the tint always,
+// the accent on the greyscale panel, where it is ink like the rest.
+static lv_obj_t *theme_card;
+static lv_obj_t *accent_card_obj;
+static lv_obj_t *tint_card;
+static lv_obj_t *tint_note_obj;
 // The status bar draws the battery either way; this setting is only about the
 // number beside it, and is on by default.
 static void battery_percent_cb(lv_event_t *e) {
@@ -51,10 +60,68 @@ static void rounded_corners_cb(lv_event_t *e) {
 	corners_set_enabled(lv_obj_has_state(rounded_corners_toggle, LV_STATE_CHECKED));
 }
 
+// The e-ink look (eink.h): off, a greyscale reader's screen or a colour one.
+static void refresh_eink_pills(void) {
+	for (int i = 0; i < EINK_MODE_COUNT; i++) {
+		if (eink_pill[i]) {
+			settingsrow_pill_active(eink_pill[i], theme_eink_mode() == i);
+		}
+	}
+}
+
+// Greyed out and deaf to taps while it has no effect.
+static void set_inert(lv_obj_t *obj, bool inert) {
+	if (!obj) {
+		return;
+	}
+	lv_obj_set_style_opa(obj, inert ? LV_OPA_40 : LV_OPA_COVER, 0);
+	lv_obj_set_state(obj, LV_STATE_DISABLED, inert);
+}
+
+static void refresh_eink_dependents(void) {
+	int mode = theme_eink_mode();
+	set_inert(theme_card, mode != EINK_OFF);
+	set_inert(btn_dark, mode != EINK_OFF);
+	set_inert(btn_light, mode != EINK_OFF);
+	set_inert(tint_card, mode != EINK_OFF);
+	set_inert(tint_toggle, mode != EINK_OFF);
+	set_inert(tint_note_obj, mode != EINK_OFF);
+	set_inert(accent_card_obj, mode == EINK_GREY);
+	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
+		set_inert(btn_accent[i], mode == EINK_GREY);
+	}
+	// The look of the switch and pills inside is theirs again: only the card
+	// carries the fading, or the two would multiply.
+	lv_obj_set_style_opa(btn_dark, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(btn_light, LV_OPA_COVER, 0);
+	if (tint_toggle) {
+		lv_obj_set_style_opa(tint_toggle, LV_OPA_COVER, 0);
+	}
+	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
+		if (btn_accent[i]) {
+			lv_obj_set_style_opa(btn_accent[i], LV_OPA_COVER, 0);
+		}
+	}
+}
+
+static void eink_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	theme_set_eink_mode((int)(intptr_t)lv_event_get_user_data(e));
+	refresh_eink_pills();
+	refresh_eink_dependents();
+}
+
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
 // repaints the interface itself, including this page.
 static void dynamic_tint_cb(lv_event_t *e) {
 	(void)e;
+	if (theme_eink_mode() != EINK_OFF) {
+		// Set aside under the e-ink look: the switch goes back to what it says.
+		lv_obj_set_state(tint_toggle, LV_STATE_CHECKED, theme_dynamic_tint());
+		return;
+	}
 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
 }
 
@@ -135,7 +202,8 @@ static void text_size_cb(lv_event_t *e) {
 // Paints the pair: the active choice is the filled accent button, the other a
 // quiet neutral, like libadwaita's suggested-action beside a regular button.
 static void refresh_buttons(void) {
-	bool dark = theme_is_dark();
+	// The choice, even under the e-ink look, which shows paper whichever it is.
+	bool dark = theme_dark_selected();
 
 	lv_obj_t *on = dark ? btn_dark : btn_light;
 	lv_obj_t *off = dark ? btn_light : btn_dark;
@@ -166,6 +234,9 @@ static void refresh_accent_buttons(void) {
 }
 
 static void accent_pick_cb(lv_event_t *e) {
+	if (theme_eink_mode() == EINK_GREY) {
+		return; // ink on the greyscale panel, whatever is picked
+	}
 	int index = (int)(intptr_t)lv_event_get_user_data(e);
 	theme_set_accent(index);
 	refresh_accent_buttons();
@@ -173,7 +244,8 @@ static void accent_pick_cb(lv_event_t *e) {
 
 static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index) {
 	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, 48, 48);
+	// 44, not 48: with red (ours) there are seven, and seven of 48 do not fit.
+	lv_obj_set_size(btn, 44, 44);
 	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, theme_accent_preset(index), 0);
@@ -225,6 +297,9 @@ static lv_obj_t *make_clock_choice(lv_obj_t *parent, const char *text, int pos) 
 }
 
 static void pick_cb(lv_event_t *e) {
+	if (theme_eink_mode() != EINK_OFF) {
+		return; // set aside under the e-ink look
+	}
 	bool dark = (bool)(uintptr_t)lv_event_get_user_data(e);
 	theme_set_dark(dark);
 	refresh_buttons();
@@ -263,6 +338,7 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(card, false);
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	theme_card = card;
 
 	lv_obj_t *name = lv_label_create(card);
 	lv_label_set_text(name, tr("appearance_theme"));
@@ -281,6 +357,21 @@ void appearance_init(gui_config_t *cfg) {
 
 	btn_dark = make_choice(row, "appearance_dark", true);
 	btn_light = make_choice(row, "appearance_light", false);
+
+	// Straight after the theme, being a kind of one (asked for by the user on
+	// 2026-12-09): the screen as a Kindle's, or as a colour Kobo's.
+	lv_obj_t *eink_pills;
+	settingsrow_pills(container, "appearance_eink", &eink_pills);
+	eink_pill[EINK_OFF] = settingsrow_pill(eink_pills, "appearance_eink_off", EINK_OFF, eink_cb);
+	eink_pill[EINK_GREY] = settingsrow_pill(eink_pills, "appearance_eink_grey", EINK_GREY, eink_cb);
+	eink_pill[EINK_COLOUR] = settingsrow_pill(eink_pills, "appearance_eink_colour", EINK_COLOUR, eink_cb);
+	refresh_eink_pills();
+	lv_obj_t *eink_note = lv_label_create(container);
+	lv_label_set_long_mode(eink_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(eink_note, lv_pct(100));
+	lv_obj_add_style(eink_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(eink_note, &font_ui_22, 0);
+	lv_label_set_text(eink_note, tr("appearance_eink_note"));
 
 	// A second card: where the clock sits in the status bar.
 	lv_obj_t *clock_card = lv_obj_create(container);
@@ -322,6 +413,7 @@ void appearance_init(gui_config_t *cfg) {
 
 	// A third card: the accent colour, as a row of coloured circles.
 	lv_obj_t *accent_card = lv_obj_create(container);
+	accent_card_obj = accent_card;
 	lv_obj_set_width(accent_card, lv_pct(100));
 	lv_obj_set_height(accent_card, LV_SIZE_CONTENT);
 	lv_obj_add_style(accent_card, &theme_style_card, 0);
@@ -345,7 +437,7 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(accent_row, 0, 0);
 	lv_obj_set_style_border_width(accent_row, 0, 0);
 	lv_obj_set_style_pad_all(accent_row, 0, 0);
-	lv_obj_set_style_pad_gap(accent_row, 14, 0);
+	lv_obj_set_style_pad_gap(accent_row, 8, 0);
 	lv_obj_set_scrollable(accent_row, false);
 	lv_obj_set_flex_flow(accent_row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(accent_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -356,12 +448,13 @@ void appearance_init(gui_config_t *cfg) {
 
 	// Straight under the accent, because it is what the tint is made from: the
 	// same hue carried across the backgrounds, the cards and the status bar.
-	settingsrow_toggle(container, "appearance_dynamic_tint", &tint_toggle, dynamic_tint_cb);
+	tint_card = settingsrow_toggle(container, "appearance_dynamic_tint", &tint_toggle, dynamic_tint_cb);
 	if (theme_dynamic_tint()) {
 		lv_obj_add_state(tint_toggle, LV_STATE_CHECKED);
 	}
 
 	lv_obj_t *tint_note = lv_label_create(container);
+	tint_note_obj = tint_note;
 	lv_label_set_long_mode(tint_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(tint_note, lv_pct(100));
 	lv_obj_add_style(tint_note, &theme_style_text_dim, 0);
@@ -437,4 +530,5 @@ void appearance_init(gui_config_t *cfg) {
 	theme_register_refresh(refresh_text_size_pills);
 	theme_register_refresh(refresh_clock_buttons);
 	theme_register_refresh(refresh_accent_buttons);
+	refresh_eink_dependents();
 }

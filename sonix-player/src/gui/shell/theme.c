@@ -1,5 +1,6 @@
 #include "theme.h"
 
+#include "src/gui/shell/eink.h"
 #include "src/system/device/bootlogo.h"
 #include "src/system/core/config.h"
 
@@ -50,6 +51,26 @@ static theme_palette_t palette_light = {
 	.dark = false,
 };
 
+// Paper and ink, for the e-ink look (eink.h). Every colour is one of the
+// sixteen greys the filter draws exactly (a multiple of 17), so pages, cards
+// and text come out flat and clean and only pictures are dotted. The accent is
+// ink on the greyscale panel and the chosen accent on the colour one, where
+// the filter mutes it the way a colour e-ink panel would.
+static theme_palette_t palette_eink = {
+	.screen_bg = LV_COLOR_MAKE(255, 255, 255),		 // paper
+	.surface = LV_COLOR_MAKE(238, 238, 238),		 // a card, one step down
+	.surface_pressed = LV_COLOR_MAKE(204, 204, 204),
+	.panel = LV_COLOR_MAKE(255, 255, 255),
+	.cover_bg = LV_COLOR_MAKE(221, 221, 221),
+	.text_primary = LV_COLOR_MAKE(0, 0, 0),			 // ink
+	.text_secondary = LV_COLOR_MAKE(102, 102, 102),
+	.accent = LV_COLOR_MAKE(0, 0, 0),
+	.dark = false,
+};
+
+// The e-ink look in force (eink_mode_t): 0 off, 1 greyscale, 2 colour.
+static int eink_mode;
+
 // Whether the dark preset is the chosen one, kept apart from `active` because
 // with the dynamic tint on `active` points at a derived copy rather than at
 // either preset.
@@ -75,6 +96,7 @@ static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(46, 194, 126), // green (#2ec27e)
 	LV_COLOR_MAKE(145, 65, 172), // purple (#9141ac)
 	LV_COLOR_MAKE(213, 97, 153), // pink (#d56199)
+	LV_COLOR_MAKE(230, 45, 66),  // red (#e62d42, libadwaita's red accent; ours)
 };
 static int accent_index;
 
@@ -146,6 +168,12 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 
 // Points `active` at the chosen preset, or at a tinted copy of it.
 static void rebuild_active(void) {
+	// E-ink has a palette of its own, and no tint: paper is not tinted.
+	if (eink_mode != EINK_OFF) {
+		palette_eink.accent = eink_mode == EINK_COLOUR ? ACCENT_COLORS[accent_index] : lv_color_black();
+		active = &palette_eink;
+		return;
+	}
 	theme_palette_t *base = dark_selected ? &palette_dark : &palette_light;
 
 	if (!dynamic_tint) {
@@ -235,6 +263,12 @@ void theme_init(void) {
 
 	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
 
+	eink_mode = (int)config_get_int("ui", "eink", EINK_OFF);
+	if (eink_mode < EINK_OFF || eink_mode >= EINK_MODE_COUNT) {
+		eink_mode = EINK_OFF;
+	}
+	eink_filter_set((eink_mode_t)eink_mode);
+
 	rebuild_active();
 	apply_palette();
 
@@ -279,7 +313,7 @@ const theme_palette_t *theme(void) { return active; }
 bool theme_is_dark(void) { return active->dark; }
 
 void theme_set_dark(bool dark) {
-	if (active->dark == dark) {
+	if (dark_selected == dark) {
 		return;
 	}
 	theme_toggle();
@@ -379,7 +413,8 @@ void theme_toggle(void) {
 	rebuild_active();
 	apply_palette();
 
-	config_set_bool("ui", "dark_theme", active->dark);
+	// The choice, not what is showing: under e-ink the page is paper either way.
+	config_set_bool("ui", "dark_theme", dark_selected);
 	config_save();
 
 	// The boot logo follows the theme and the accent; see bootlogo.h.
@@ -421,3 +456,25 @@ void theme_set_dynamic_tint(bool on) {
 
 	refresh_all();
 }
+
+int theme_eink_mode(void) { return eink_mode; }
+
+void theme_set_eink_mode(int mode) {
+	if (mode < EINK_OFF || mode >= EINK_MODE_COUNT) {
+		mode = EINK_OFF;
+	}
+	if (mode == eink_mode) {
+		return;
+	}
+	eink_mode = mode;
+	rebuild_active();
+	apply_palette();
+
+	config_set_int("ui", "eink", mode);
+	config_save();
+
+	eink_filter_set((eink_mode_t)mode);
+	refresh_all();
+}
+
+bool theme_dark_selected(void) { return dark_selected; }

@@ -31,6 +31,10 @@ void back_btn_init(gui_config_t *cfg);
 // Set once at page construction, one per screen. Registering the same screen
 // again replaces its guard.
 void switcher_set_back_guard(lv_obj_t *screen, bool (*handler)(void));
+// Marks a page's guard as protecting the page itself (DAC mode, a receiver,
+// a transfer): the home swipe asks it too, and stops when it returns true.
+void switcher_mark_leave_guard(lv_obj_t *screen);
+bool switcher_leave_guard_holds(void);
 
 // The guard's preview: answers "would going back stay on this page?" without
 // changing anything. The swipe-back uses it to choose what to draw underneath

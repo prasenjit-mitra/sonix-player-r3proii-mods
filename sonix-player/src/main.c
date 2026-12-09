@@ -19,6 +19,8 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/eink.h"
+#include "src/gui/shell/homegesture.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
@@ -1119,6 +1121,72 @@ static const struct {
 	{SDLK_b, KEY_NEXTSONG},		{SDLK_n, KEY_PLAYPAUSE},	{SDLK_m, KEY_PREVIOUSSONG},
 };
 
+// The simulator's mouse, as a pointer device of the player's own rather than
+// LVGL's SDL mouse driver. That driver finds its device again on every SDL
+// event by comparing read callbacks (lv_sdl_mouse.c), so the moment anything
+// wraps the callback -- the home swipe does, see homegesture.c -- it stops
+// finding it and the mouse goes dead. Here the SDL events only note where the
+// button is, and the device is read like any other.
+static struct {
+	bool down;
+	int32_t x, y;
+} host_mouse;
+static lv_display_t *host_mouse_disp;
+
+static int host_mouse_watch(void *userdata, SDL_Event *event) {
+	(void)userdata;
+	float zoom = host_mouse_disp ? lv_sdl_window_get_zoom(host_mouse_disp) : 1.0f;
+	if (zoom <= 0) {
+		zoom = 1.0f;
+	}
+	switch (event->type) {
+	case SDL_MOUSEBUTTONDOWN:
+		if (event->button.button == SDL_BUTTON_LEFT) {
+			host_mouse.down = true;
+			host_mouse.x = (int32_t)(event->button.x / zoom);
+			host_mouse.y = (int32_t)(event->button.y / zoom);
+		}
+		break;
+	case SDL_MOUSEBUTTONUP:
+		if (event->button.button == SDL_BUTTON_LEFT) {
+			host_mouse.down = false;
+			host_mouse.x = (int32_t)(event->button.x / zoom);
+			host_mouse.y = (int32_t)(event->button.y / zoom);
+		}
+		break;
+	case SDL_MOUSEMOTION:
+		host_mouse.x = (int32_t)(event->motion.x / zoom);
+		host_mouse.y = (int32_t)(event->motion.y / zoom);
+		break;
+	case SDL_WINDOWEVENT:
+		if (event->window.event == SDL_WINDOWEVENT_LEAVE) {
+			host_mouse.down = false;
+		}
+		break;
+	default:
+		break;
+	}
+	return 1;
+}
+
+static void host_mouse_read(lv_indev_t *indev, lv_indev_data_t *data) {
+	(void)indev;
+	int32_t w = host_mouse_disp ? lv_display_get_horizontal_resolution(host_mouse_disp) : SCREEN_WIDTH;
+	int32_t h = host_mouse_disp ? lv_display_get_vertical_resolution(host_mouse_disp) : SCREEN_HEIGHT;
+	data->point.x = LV_CLAMP(0, host_mouse.x, w - 1);
+	data->point.y = LV_CLAMP(0, host_mouse.y, h - 1);
+	data->state = host_mouse.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static lv_indev_t *host_mouse_create(lv_display_t *disp) {
+	host_mouse_disp = disp;
+	lv_indev_t *indev = lv_indev_create();
+	lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+	lv_indev_set_read_cb(indev, host_mouse_read);
+	SDL_AddEventWatch(host_mouse_watch, NULL);
+	return indev;
+}
+
 static int host_key_watch(void *userdata, SDL_Event *event) {
 	(void)userdata;
 	if (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP) {
@@ -1157,7 +1225,7 @@ static lv_display_t *init_host_display(void) {
 		SDL_Delay(50);				 // Brief pause to allow the compositor coordinates to settle
 	}
 
-	lv_indev_t *mouse = lv_sdl_mouse_create();
+	lv_indev_t *mouse = host_mouse_create(disp);
 	if (mouse) {
 		lv_indev_set_display(mouse, disp);
 		tune_pointer(mouse);
@@ -2016,6 +2084,10 @@ int main(int argc, char **argv) {
 	}
 #endif
 
+	// The e-ink look sits in front of the panel's flush (eink.h); the theme
+	// turns it on when the setting asks for it.
+	eink_attach_display(disp);
+
 	// Nothing in HiBy OS mounts the microSD on its own: mdev has no rule for
 	// mmcblk, and sys_server -- the daemon that does the mounting -- only acts
 	// on requests over its socket. The stock hiby_player is what sends those
@@ -2303,6 +2375,8 @@ int main(int argc, char **argv) {
 	lv_timer_create(host_shot_poll_cb, 200, NULL); // see host_shot_poll_cb
 	hostinput_init(); // scripted touches for testing, see hostinput.c
 #endif
+	// Swipe up from the bottom edge goes home; wraps every pointer device made above.
+	homegesture_attach_all();
 
 	// The media player bluez shows to the headphones. After gui_init, because
 	// the transport commands it receives are sent onto the GUI thread; it does

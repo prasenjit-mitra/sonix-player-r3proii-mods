@@ -36,5 +36,8 @@ void springboard_set_wallpaper(sb_wallpaper_t w);
 
 // Puts every icon back where a first start puts it.
 void springboard_reset_layout(void);
+// The home swipe made on the home screen: closes an open folder, else ends
+// editing, else goes back to the first page.
+void springboard_home_swipe(void);
 
 #endif

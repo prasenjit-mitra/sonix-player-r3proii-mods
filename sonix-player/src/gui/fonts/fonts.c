@@ -76,6 +76,10 @@ static script_face_t scripts[] = {
 	{"Thai", FACE_FILES("thai"), FACE_FILES("thai-bold"), 0, NULL, NULL, false},
 	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), ARABIC_RAISE, NULL, NULL, false},
 	{"Hebrew", FACE_FILES("hebrew"), FACE_FILES("hebrew-bold"), 0, NULL, NULL, false},
+	// Noto Sans Devanagari (OFL), for Hindi, Marathi and Nepali -- in
+	// downloaded lyrics above all (the user, 2026-12-09). Ours; see indic.h for
+	// the reordering it needs to be drawn right without text shaping.
+	{"Devanagari", FACE_FILES("devanagari"), FACE_FILES("devanagari-bold"), 0, NULL, NULL, false},
 };
 
 #define SCRIPT_COUNT (sizeof(scripts) / sizeof(scripts[0]))
@@ -106,6 +110,7 @@ lv_font_t font_ui_24;
 lv_font_t font_ui_24_bold;
 lv_font_t font_ui_26;
 lv_font_t font_ui_28;
+lv_font_t font_ui_30_bold;
 lv_font_t font_ui_32;
 lv_font_t font_ui_36_bold;
 lv_font_t font_ui_64_bold;
@@ -122,6 +127,7 @@ static const ui_font_t ui_fonts[] = {
 	{&font_ui_20, 20, false}, {&font_ui_22, 22, false}, {&font_ui_24, 24, false},
 	{&font_ui_26, 26, false}, {&font_ui_28, 28, false}, {&font_ui_32, 32, false},
 	{&font_ui_72, 72, false}, {&font_ui_20_bold, 20, true}, {&font_ui_22_bold, 22, true}, {&font_ui_24_bold, 24, true}, {&font_ui_36_bold, 36, true},
+	{&font_ui_30_bold, 30, true},
 	{&font_ui_64_bold, 64, true},
 };
 

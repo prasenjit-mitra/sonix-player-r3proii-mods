@@ -71,9 +71,10 @@ bool theme_is_dark(void);
 void theme_toggle(void);
 
 // The accent colour, chosen from a fixed set of presets (Appearance > Accent
-// colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink.
+// colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink,
+// 6 red (ours, 2026-12-09; added last so saved choices keep their colour).
 // Applies to both dark and light palettes, persists in the config.
-#define THEME_ACCENT_COUNT 6
+#define THEME_ACCENT_COUNT 7
 lv_color_t theme_accent_preset(int index);
 int theme_get_accent(void);
 void theme_set_accent(int index);
@@ -89,5 +90,15 @@ void theme_set_dark(bool dark);
 // alone entirely. Off by default, persists in the config.
 bool theme_dynamic_tint(void);
 void theme_set_dynamic_tint(bool on);
+
+// The e-ink look (Appearance > E-ink display, eink.h): 0 off, 1 greyscale
+// (Kindle), 2 colour (Kobo Libra Colour, Kindle Colorsoft). On, the interface
+// takes a paper-and-ink palette and the screen filter draws it as e-ink; the
+// light/dark choice and the tint wait underneath until it is off again.
+// Persists in the config ([ui] eink).
+int theme_eink_mode(void);
+// The light/dark choice itself, which the e-ink look sets aside while it is on.
+bool theme_dark_selected(void);
+void theme_set_eink_mode(int mode);
 
 #endif // THEME_H

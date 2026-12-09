@@ -278,6 +278,7 @@ void dacpage_init(gui_config_t *cfg) {
 
 	lv_obj_add_event_cb(dacpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_set_back_guard(dacpage_screen, back_guard);
+	switcher_mark_leave_guard(dacpage_screen);
 
 	poll_timer = lv_timer_create(poll_cb, 500, NULL);
 	pagetimer_bind(poll_timer, dacpage_screen, NULL);

@@ -342,6 +342,7 @@ void btreceiverpage_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(btreceiverpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(btreceiverpage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_set_back_guard(btreceiverpage_screen, back_guard);
+	switcher_mark_leave_guard(btreceiverpage_screen);
 
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
 	pagetimer_bind(poll_timer, btreceiverpage_screen, NULL);
