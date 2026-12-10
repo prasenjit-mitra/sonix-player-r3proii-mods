@@ -1,4 +1,58 @@
-﻿# Sonix Player
+﻿# Sonix Player – R3 Pro II mods
+
+A personal fork of **[Sonix Player](https://github.com/Tartarus6/sonix-player)** by Tartarus6,
+based on Sonix **v1.3.4**, for the **HiBy R3 Pro II**. Sonix itself is all Tartarus6's and its
+contributors' work. This branch adds a few things I wanted for my own use: a horizontal Cover
+Flow, star ratings, a phone-style home screen, an e-ink look and more. The new features were
+written with AI help.
+
+- **What's added:** [r3proii-mods/CHANGELOG.md](r3proii-mods/CHANGELOG.md)
+- **Every change, line by line:** [compare with Sonix v1.3.4](../../compare/v1.3.4...r3proii-mods)
+- **Download:** `r3proii.upt` on the [Releases](../../releases) page
+
+> [!Warning]
+> **R3 Pro II only.** It isn't made or tested for the R1. Don't flash it on one.
+
+### Install
+
+The same as an official Sonix release (see Install below): put `r3proii.upt` in the root of the
+microSD card and use Settings > System > Update firmware > From SD card, or the stock firmware's
+SD card update.
+
+- **Don't use "Update firmware > Via internet".** It installs official Sonix, which removes
+  these changes.
+- **Going back to official Sonix:** flash its `r3proii.upt` from the SD card the same way.
+  Ratings and favourites are kept on the card.
+
+### Build
+
+1. Clone this repository into a path **without spaces or brackets** and check out
+   `r3proii-mods`.
+2. Download `r3proii.upt` from [Sonix's v1.3.4 release](https://github.com/Tartarus6/sonix-player/releases/tag/v1.3.4).
+3. Optionally, for Qobuz, Tidal, Podcast Index and Last.fm: fill in
+   `sonix-player/streaming-keys.ini` from the `.example` with your own keys, then run
+   `python3 sonix-player/tools/seal_streamkeys.py seal`. Keys are never in git.
+4. Run `r3proii-mods/build.sh <path to r3proii.upt>`. The firmware is written to
+   `out/r3proii.upt`.
+
+The first build also builds the MIPS cross toolchain, which takes about an hour (see
+Building for the device below for what it needs). `build.sh` changes only the player and this branch's own files in
+Sonix's release image, and checks the result before writing it.
+
+### Credits and licence
+
+- [Sonix Player](https://github.com/Tartarus6/sonix-player) by Tartarus6 and contributors,
+  GPL-3.0. This fork is GPL-3.0 too.
+- The horizontal Cover Flow is inspired by [Compás Player](https://github.com/Starnished66/compas-player)
+  (GPL-3.0), and its projection and layout maths are ported from it.
+- [Noto Sans Devanagari](https://fonts.google.com/noto/specimen/Noto+Sans+Devanagari), SIL Open
+  Font License 1.1 ([r3proii-mods/licenses](r3proii-mods/licenses)).
+
+The original Sonix Player README follows.
+
+---
+
+# Sonix Player
 
 > [!Note]
 > Huge thanks for Jepl4r/M4ttia for being the one to start this project!

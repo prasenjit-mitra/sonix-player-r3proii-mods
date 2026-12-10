@@ -1,0 +1,73 @@
+# Changes on top of Sonix Player
+
+Base: **Sonix Player v1.3.4** by Tartarus6 ([upstream](https://github.com/Tartarus6/sonix-player)),
+HiBy R3 Pro II only. Everything below is added on top of it.
+
+## 1.3.4-r3proii.1
+
+### Home screen
+- **Springboard home** (Appearance > Home screen > Springboard; Grid and List stay):
+  - pages of icons, one page per swipe;
+  - a now-playing widget for any source, which moves like an icon;
+  - a dock and a Connections folder;
+  - press and hold to edit: rearrange, hide, add back, move between pages;
+  - Dusk / Ocean / Forest / Graphite / album-art wallpapers.
+- **Round icons in the Pixel launcher style** everywhere: the home screen, every menu tile, the
+  DAC / SonixLink / Bluetooth receiver pictures, and the Qobuz / Tidal / Podcast badges.
+- **Swipe up from the bottom edge to go home** from any page, the player or Cover Flow,
+  Android-style. It doesn't get in the way of taps or scrolls. On the home screen it closes a
+  folder or returns to page 1.
+- The widget's long artist names **scroll** instead of running over the buttons.
+- **Home screen as a list** instead of tiles, for the classic home (Appearance > Home screen).
+
+### Music library
+- **Horizontal Cover Flow**, inspired by Compás Player, replacing the vertical one:
+  - a big centre cover with a reflection, five turned covers on each side, fling to scroll;
+  - an always-visible A–Z slider;
+  - tap the centre cover to flip it over to the album's tracks, with track and album lengths.
+- **Cover Flow tile** under Music.
+- **Long press a track in Cover Flow** for: favourite, add to queue, add to playlist, rate,
+  details.
+- **Album length** ("12 tracks · 48 min") on the album page and in Cover Flow.
+- **Browse:** an A–Z strip in big folders, and it reopens where you left it.
+- **Smart playlists:** Recently added, Recently played, Top rated, Never played.
+- **Album grid view:** covers only, four across, toggled from the corner.
+
+### Ratings and favourites
+- **Half-star ratings (0–5)** for local tracks. They're stored on the microSD card, so they
+  survive rescans and firmware updates.
+- **Stars on the player** under the seek bar: tap or slide.
+- **Ratings shown** (★ 4.5) on rated tracks in every song list and in Cover Flow's track list.
+- The **rating card** stays open, with Clear and Done buttons.
+- **Favourite is a heart** (outline when off, filled red when on) on the player and in the
+  control centre. The star is for ratings.
+
+### Player and lyrics
+- **Apple Music-style lyrics:** big bold lines on the left, the current line bright, smooth
+  scrolling. Tap a line to jump there.
+- **Hindi lyrics** display properly (Devanagari font, with the short-i sign in the right
+  place). Korean and Japanese also show with the player set to English.
+
+### Streaming
+- **Navidrome / Subsonic:**
+  - albums, artists, playlists, favourites, search;
+  - Original / MP3 320 / MP3 192 quality;
+  - scrobbling and starring, including the player's favourite button;
+  - its own tile icon.
+
+### Appearance
+- **E-ink display** (Off / Greyscale / Colour): the whole screen drawn like a Kindle (greys on
+  paper) or a colour Kobo (muted colour), with paper grain and dithered pictures, at the normal
+  frame rate. E-reader icons in Greyscale, a paper-white player, and the charging screen follows.
+- **Red accent colour**, with a red boot logo.
+
+### Sound
+- **USB-C headphones keep the sound** when Bluetooth hands it back. Stock Sonix sent it to the
+  3.5 mm jack, so USB-C headphones went silent until replugged. Jack users aren't affected.
+
+### Under the hood
+- `r3proii-mods/build.sh` packs the player into Sonix's own release image and checks the result:
+  the kernel is byte-identical, every file is compared, the size must fit the partition, and the
+  boot-logo script is only replaced if the release's copy is the one it was edited from.
+- Simulator test hooks (PC build only): scripted touches, and a host mouse that works with the
+  home gesture.
