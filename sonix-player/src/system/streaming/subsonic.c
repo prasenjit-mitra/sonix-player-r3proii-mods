@@ -995,6 +995,24 @@ int subsonic_rating_known(const char *sid) {
 	return stars;
 }
 
+bool subsonic_playlist_add(const char *playlist_id, const char *song_sid) {
+	char pl_enc[3 * SUBSONIC_ID_MAX], id_enc[3 * SUBSONIC_ID_MAX];
+	char params[6 * SUBSONIC_ID_MAX + 40];
+	http_url_encode(playlist_id ? playlist_id : "", pl_enc, sizeof(pl_enc));
+	http_url_encode(song_sid ? song_sid : "", id_enc, sizeof(id_enc));
+	snprintf(params, sizeof(params), "playlistId=%s&songIdToAdd=%s", pl_enc, id_enc);
+	return simple_call("updatePlaylist", params);
+}
+
+bool subsonic_playlist_create(const char *name, const char *song_sid) {
+	char name_enc[3 * SUBSONIC_TITLE_MAX], id_enc[3 * SUBSONIC_ID_MAX];
+	char params[3 * SUBSONIC_TITLE_MAX + 3 * SUBSONIC_ID_MAX + 24];
+	http_url_encode(name ? name : "", name_enc, sizeof(name_enc));
+	http_url_encode(song_sid ? song_sid : "", id_enc, sizeof(id_enc));
+	snprintf(params, sizeof(params), "name=%s&songId=%s", name_enc, id_enc);
+	return simple_call("createPlaylist", params);
+}
+
 bool subsonic_set_rating(const char *track_sid, int stars) {
 	if (stars < 0 || stars > 5) {
 		return false;

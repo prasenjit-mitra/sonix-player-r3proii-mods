@@ -160,6 +160,10 @@ void subsonic_note_starred(const char *sid, bool starred);
 // The user's rating of a track on the server, in whole stars: 1-5, 0 to take
 // it away (setRating). The known one comes from the lists and the ratings given
 // since, -1 when nothing is known. Any thread.
+// Adds a track to one of the user's playlists on the server, or makes a new
+// playlist holding it (updatePlaylist / createPlaylist).
+bool subsonic_playlist_add(const char *playlist_id, const char *song_sid);
+bool subsonic_playlist_create(const char *name, const char *song_sid);
 bool subsonic_set_rating(const char *track_sid, int stars);
 int subsonic_rating_known(const char *sid);
 void subsonic_note_rating(const char *sid, int stars);

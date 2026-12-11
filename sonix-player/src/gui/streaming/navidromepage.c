@@ -49,10 +49,11 @@
 // ---------------------------------------------------------------------------
 
 #define SUBSONIC_PAGE_LIMIT 50
-// Maximum entries held: four pages, as for radio stations. Reaching the bottom
-// asks for another fifty; past this cap the list really stops, because every
-// entry is static memory on a device with 64 MB in total.
-#define SUBSONIC_MAX_HELD (4 * SUBSONIC_PAGE_LIMIT)
+// Maximum entries held: ten pages, enough for All tracks to be worth having.
+// Reaching the bottom asks for another fifty; past this cap the list really
+// stops, because every entry is static memory on a device with 64 MB in total
+// (only what is filled is ever touched: under 2 MB for a full track list).
+#define SUBSONIC_MAX_HELD (10 * SUBSONIC_PAGE_LIMIT)
 
 
 static lv_obj_t *login_screen;
@@ -72,6 +73,7 @@ typedef enum {
 	JOB_NONE = 0,
 	JOB_LOGIN,
 	JOB_SEARCH_TRACKS,
+	JOB_ALL_TRACKS, // every track: search3 with an empty query, page by page
 	JOB_SEARCH_ALBUMS,
 	JOB_SEARCH_ARTISTS,
 	JOB_ALBUM_TRACKS,
@@ -238,6 +240,7 @@ typedef enum {
 static row_menu_t row_menu_kind(job_kind_t kind) {
 	switch (kind) {
 	case JOB_SEARCH_TRACKS:
+	case JOB_ALL_TRACKS:
 	case JOB_ALBUM_TRACKS:
 	case JOB_PLAYLIST_TRACKS:
 		return ROW_MENU_TRACK_ADD;
@@ -426,6 +429,13 @@ static void ask_album_remove(void *user) {
 	confirm_show("remove_from_favourites_2", message, "remove", do_album_remove, NULL);
 }
 
+static lv_obj_t *menu_anchor; // the ⋮ a menu came from, for a menu opened after it
+static void do_track_queue(void *user);
+static void do_track_playlist(void *user);
+static void do_track_rate(void *user);
+static void do_track_album(void *user);
+static void do_track_details(void *user);
+
 static void row_menu_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e); // the tap belongs to the menu, not to the row
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
@@ -437,11 +447,35 @@ static void row_menu_cb(lv_event_t *e) {
 		return;
 	}
 	menu_index = index;
+	menu_anchor = lv_event_get_current_target(e);
 
 	popover_item_t item;
 	memset(&item, 0, sizeof(item));
 
-	switch (row_menu_kind(list_kind)) {
+	// A track gets what a track of the library offers: the favourite first, as
+	// below, then the queue, a playlist, a rating, its album and its details.
+	row_menu_t kind = row_menu_kind(list_kind);
+	if (kind == ROW_MENU_TRACK_ADD || kind == ROW_MENU_TRACK_REMOVE) {
+		bool starred = kind == ROW_MENU_TRACK_REMOVE || result_tracks[index].starred;
+		popover_item_t items[] = {
+			{starred ? "remove_from_favourites" : "medialist_add_to_favourites", starred ? ask_track_remove : do_track_add, NULL, false},
+			{"add_to_queue", do_track_queue, NULL, false},
+			{"add_to_playlist", do_track_playlist, NULL, false},
+			{"rate_track", do_track_rate, NULL, false},
+			{"show_album", do_track_album, NULL, false},
+			{"details", do_track_details, NULL, false},
+		};
+		// From the album's own list, "Show album" would open what is on screen.
+		int n = (int)(sizeof(items) / sizeof(items[0]));
+		if (list_kind == JOB_ALBUM_TRACKS) {
+			items[4] = items[5];
+			n--;
+		}
+		popover_show(menu_anchor, items, n);
+		return;
+	}
+
+	switch (kind) {
 	case ROW_MENU_TRACK_ADD:
 		// A track already among the favourites is not offered for adding again:
 		// it is offered for removal.
@@ -844,6 +878,7 @@ static void fill_list(int from) {
 
 		switch (result_kind) {
 		case JOB_SEARCH_TRACKS:
+		case JOB_ALL_TRACKS:
 		case JOB_ALBUM_TRACKS:
 		case JOB_PLAYLIST_TRACKS:
 		case JOB_FAV_TRACKS: {
@@ -1791,6 +1826,12 @@ static void *worker_main(void *arg) {
 			n = subsonic_search_tracks(job.text, off, result_tracks + off, want);
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
 			break;
+		case JOB_ALL_TRACKS:
+			// Most servers (Navidrome, Gonic...) answer an empty search with
+			// everything; one that does not shows an empty list.
+			n = subsonic_search_tracks("", off, result_tracks + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("music_all_tracks"));
+			break;
 		case JOB_SEARCH_ALBUMS:
 			n = subsonic_search_albums(job.text, off, result_albums + off, want);
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
@@ -1996,6 +2037,7 @@ static void row_clicked_cb(lv_event_t *e) {
 
 	switch (list_kind) {
 	case JOB_SEARCH_TRACKS:
+	case JOB_ALL_TRACKS:
 	case JOB_ALBUM_TRACKS:
 	case JOB_PLAYLIST_TRACKS:
 	case JOB_FAV_TRACKS:
@@ -2362,6 +2404,307 @@ static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, co
 
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 	return button;
+}
+
+// ---------------------------------------------------------------------------
+// A track's menu, past the favourite: what a track of the library offers, as
+// far as a Subsonic server allows
+// ---------------------------------------------------------------------------
+
+// Into the player's queue, where Music settings puts additions. The track is
+// held with the queue's others, so it downloads when its turn comes (or ahead,
+// with them) and plays and scrobbles like them, whatever the rest of the queue is.
+static bool queue_add_track(const subsonic_track_t *t) {
+	if (!t->streamable || queued_count >= SUBSONIC_MAX_HELD) {
+		return false;
+	}
+	char path[512];
+	subsoniccache_path(t->id, subsonic_track_mime(t), path, sizeof(path));
+	subsoniccache_write_sidecars(t->id, subsonic_track_mime(t), t->title, t->artist, t->album, t->album_id,
+								 t->track_number, NULL, t->sid);
+	queued_tracks[queued_count] = *t; // whole before it is counted: the prefetch thread reads below the count
+	queued_count++;
+	if (!playlist_enqueue(path)) {
+		queued_count--;
+		return false;
+	}
+	prefetch_submit(0);
+	return true;
+}
+
+static void do_track_queue(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	if (queue_add_track(&result_tracks[menu_index])) {
+		toast_success("added_to_the_queue");
+	} else {
+		gui_notify_popup(tr("navidrome_queue_full"));
+	}
+}
+
+// Rated in whole stars, the Subsonic API's scale: a second menu of six, the
+// rating now ticked.
+static int rate_index = -1;
+
+static void rate_pick(void *user) {
+	int stars = (int)(intptr_t)user;
+	if (rate_index < 0 || rate_index >= result_count) {
+		return;
+	}
+	subsonic_track_t *t = &result_tracks[rate_index];
+	t->rating = stars;
+	subsonic_note_rating(t->sid, stars);
+	navidromepage_rate_track(t->sid, stars, row_sync_done, (void *)(intptr_t)0);
+}
+
+static void do_track_rate(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	rate_index = menu_index;
+	int now = result_tracks[menu_index].rating;
+	popover_item_t items[] = {
+		{"rating_none", rate_pick, (void *)(intptr_t)0, now <= 0},
+		{"\xE2\x98\x85", rate_pick, (void *)(intptr_t)1, now == 1},
+		{"\xE2\x98\x85\xE2\x98\x85", rate_pick, (void *)(intptr_t)2, now == 2},
+		{"\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", rate_pick, (void *)(intptr_t)3, now == 3},
+		{"\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", rate_pick, (void *)(intptr_t)4, now == 4},
+		{"\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", rate_pick, (void *)(intptr_t)5, now == 5},
+	};
+	popover_show(menu_anchor, items, 6);
+}
+
+static void do_track_album(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	const subsonic_track_t *t = &result_tracks[menu_index];
+	navidromepage_open_album(t->album_id, t->album);
+}
+
+// --- details: what the server says about the track ---------------------------
+
+static lv_obj_t *tdetails_screen;
+static lv_obj_t *tdetails_card;
+
+static void tdetails_row(const char *name, const char *value) {
+	if (!value || !value[0]) {
+		return;
+	}
+	lv_obj_t *row = lv_obj_create(tdetails_card);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_pad_gap(row, 2, 0);
+	lv_obj_set_event_bubble(row, true);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+	lv_obj_t *name_label = lv_label_create(row);
+	lv_label_set_text(name_label, tr(name));
+	lv_obj_add_style(name_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(name_label, &font_ui_18, 0);
+	lv_obj_t *value_label = lv_label_create(row);
+	lv_obj_set_width(value_label, lv_pct(100));
+	lv_label_set_long_mode(value_label, LV_LABEL_LONG_WRAP);
+	lv_label_set_text(value_label, value);
+	lv_obj_add_style(value_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(value_label, &font_ui_22, 0);
+}
+
+static void do_track_details(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	const subsonic_track_t *t = &result_tracks[menu_index];
+	lv_obj_clean(tdetails_card);
+	char text[SUBSONIC_NAME_MAX + 192];
+	tdetails_row("trackmenu_title", t->title);
+	tdetails_row("trackmenu_artist", t->artist);
+	tdetails_row("trackmenu_album", t->album);
+	if (t->track_number > 0) {
+		snprintf(text, sizeof(text), "%d", t->track_number);
+		tdetails_row("track", text);
+	}
+	duration_text(t->duration, text, sizeof(text));
+	tdetails_row("trackmenu_duration", text);
+	char suffix[16];
+	snprintf(suffix, sizeof(suffix), "%s", t->suffix);
+	for (char *c = suffix; *c; c++) {
+		*c = (char)(*c >= 'a' && *c <= 'z' ? *c - 'a' + 'A' : *c);
+	}
+	if (t->bit_depth > 0 && t->sample_rate > 0) {
+		snprintf(text, sizeof(text), "%s \xC2\xB7 %d bit %.1f kHz", suffix, t->bit_depth, t->sample_rate / 1000.0);
+	} else {
+		snprintf(text, sizeof(text), "%s", suffix);
+	}
+	tdetails_row("trackmenu_format", text);
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	for (int i = 0; i < n; i++) {
+		if (list[i].active) {
+			char name[64];
+			account_title(&list[i], name, sizeof(name));
+			snprintf(text, sizeof(text), "%.63s (%.190s)", name, list[i].label);
+			tdetails_row("trackmenu_source", text);
+		}
+	}
+	switch_screen(tdetails_screen);
+}
+
+static void build_tdetails_page(gui_config_t *cfg) {
+	tdetails_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(tdetails_screen, cfg, "details");
+	tdetails_card = lv_obj_create(container);
+	lv_obj_set_size(tdetails_card, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_add_style(tdetails_card, &theme_style_card, 0);
+	lv_obj_set_style_radius(tdetails_card, 12, 0);
+	lv_obj_set_style_border_width(tdetails_card, 0, 0);
+	lv_obj_set_style_shadow_width(tdetails_card, 0, 0);
+	lv_obj_set_style_pad_all(tdetails_card, 20, 0);
+	lv_obj_set_style_pad_row(tdetails_card, 14, 0);
+	lv_obj_set_scrollable(tdetails_card, false);
+	lv_obj_set_event_bubble(tdetails_card, true);
+	lv_obj_set_flex_flow(tdetails_card, LV_FLEX_FLOW_COLUMN);
+	switcher_attach_back_gesture(tdetails_screen);
+}
+
+// --- a playlist on the server ------------------------------------------------
+//
+// The user's playlists are fetched when asked for (they change from other
+// apps), listed with "New playlist" on top, and the track is added on a thread
+// of its own; the page goes back to the list it was opened from.
+
+#define PICK_MAX 100
+static subsonic_playlist_t pick_lists[PICK_MAX];
+static int pick_count;
+static char pick_sid[SUBSONIC_ID_MAX];
+static char pick_name[SUBSONIC_TITLE_MAX]; // a new playlist's name
+static char pick_error[192];
+static bool pick_ok;
+static lv_obj_t *pick_screen;
+static lv_obj_t *pick_container;
+static lv_obj_t *newpl_screen;
+static lv_obj_t *newpl_field;
+static keyboard_t *newpl_keyboard;
+
+static void pick_done_async(void *user) {
+	(void)user;
+	busy_hide();
+	if (!pick_ok) {
+		gui_notify_popup(pick_error);
+		return;
+	}
+	toast_success("playlist_track_added");
+	switch_screen_return_to(list_screen);
+}
+
+static void *pick_add_main(void *arg) {
+	int index = (int)(intptr_t)arg;
+	pick_ok = index >= 0 ? subsonic_playlist_add(pick_lists[index].id_text, pick_sid)
+						 : subsonic_playlist_create(pick_name, pick_sid);
+	const char *why = subsonic_last_error();
+	snprintf(pick_error, sizeof(pick_error), "%s",
+			 why && why[0] ? why : tr(index >= 0 ? "playlist_cannot_add_the_track" : "playlist_cannot_create_the_playlist"));
+	gui_post(pick_done_async, NULL);
+	return NULL;
+}
+
+static void pick_add(int index) {
+	busy_show("loading");
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, pick_add_main, (void *)(intptr_t)index) == 0) {
+		pthread_detach(thread);
+	} else {
+		busy_hide();
+	}
+}
+
+static void pick_row_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	pick_add((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void newpl_accept_cb(lv_event_t *e) {
+	(void)e;
+	const char *name = lv_textarea_get_text(newpl_field);
+	if (!name || !name[0]) {
+		return;
+	}
+	snprintf(pick_name, sizeof(pick_name), "%s", name);
+	pick_add(-1);
+}
+
+static void newpl_open_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	(void)e;
+	lv_textarea_set_text(newpl_field, "");
+	keyboard_reset(newpl_keyboard);
+	switch_screen(newpl_screen);
+}
+
+static void pick_ready_async(void *user) {
+	(void)user;
+	busy_hide();
+	if (pick_count < 0) {
+		gui_notify_popup(pick_error);
+		return;
+	}
+	lv_obj_clean(pick_container);
+	settingsrow_add(pick_container, "playlist_new_playlist", NULL, newpl_open_cb, NULL);
+	for (int i = 0; i < pick_count; i++) {
+		lv_obj_t *row = settingsrow_action(pick_container, pick_lists[i].name, pick_row_cb, (void *)(intptr_t)i);
+		settingsrow_name_lines(row, 1);
+	}
+	switch_screen(pick_screen);
+}
+
+static void *pick_fetch_main(void *arg) {
+	(void)arg;
+	pick_count = subsonic_playlists(0, pick_lists, PICK_MAX);
+	const char *why = subsonic_last_error();
+	snprintf(pick_error, sizeof(pick_error), "%s", why && why[0] ? why : tr("navidrome_cannot_reach"));
+	gui_post(pick_ready_async, NULL);
+	return NULL;
+}
+
+static void do_track_playlist(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	snprintf(pick_sid, sizeof(pick_sid), "%s", result_tracks[menu_index].sid);
+	busy_show("loading");
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, pick_fetch_main, NULL) == 0) {
+		pthread_detach(thread);
+	} else {
+		busy_hide();
+	}
+}
+
+static void newpl_focus_cb(lv_event_t *e) { keyboard_set_field(newpl_keyboard, lv_event_get_target(e)); }
+
+static void build_pick_pages(gui_config_t *cfg) {
+	pick_screen = lv_obj_create(NULL);
+	pick_container = settingsrow_page(pick_screen, cfg, "add_to_playlist");
+	switcher_attach_back_gesture(pick_screen);
+
+	newpl_screen = lv_obj_create(NULL);
+	lv_obj_add_style(newpl_screen, &theme_style_screen, 0);
+	settingsrow_title(newpl_screen, cfg, "playlist_new_playlist");
+	newpl_field = make_field(newpl_screen, cfg, "playlist_name", settingsrow_content_top(cfg));
+	lv_obj_add_event_cb(newpl_field, newpl_focus_cb, LV_EVENT_CLICKED, NULL);
+	keyboard_show_caret(newpl_field, true);
+	lv_obj_add_state(newpl_field, LV_STATE_FOCUSED);
+	newpl_keyboard = keyboard_create(newpl_screen, cfg->screen_width, 316, newpl_field, NULL, "ok", newpl_accept_cb, NULL);
+	switcher_attach_back_gesture(newpl_screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -2847,6 +3190,7 @@ static void rebuild_home(void) {
 		return;
 	}
 
+	settingsrow_add(home_container, "music_all_tracks", NULL, simple_job_cb, (void *)(intptr_t)JOB_ALL_TRACKS);
 	for (int i = 0; i < (int)(sizeof(ALBUM_LISTS) / sizeof(ALBUM_LISTS[0])); i++) {
 		settingsrow_add(home_container, ALBUM_LISTS[i].label, NULL, album_list_cb, (void *)(intptr_t)i);
 	}
@@ -2937,6 +3281,8 @@ void navidromepage_init(gui_config_t *cfg) {
 	build_settings_page(cfg);
 	build_login_page(cfg);
 	build_types_page(cfg);
+	build_tdetails_page(cfg);
+	build_pick_pages(cfg);
 	build_busy_layer();
 	subsoniccache_set_slow_start_cb(on_slow_start);
 	device_state_add_prepare_cb(navidrome_prepare_track);
