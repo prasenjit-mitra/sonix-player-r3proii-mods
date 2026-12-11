@@ -80,6 +80,10 @@
 #define LABEL_LINE_SPACE (-1) // the two lines of a long caption a little closer
 #define LABEL_PAD 3			  // under the second line, so no descender is ever cut
 #define LABEL_FONT font_ui_14
+#define EDIT_BTN_H 30 // + and Done, in the status bar's strip while editing:
+#define EDIT_BTN_Y 3  // above the badges, which start 34 px down
+#define EDIT_ADD_W 52
+#define EDIT_BTN_GAP 8
 #define BADGE_PX 30			  // the "remove" badge on an icon while editing
 #define CELL_OVERFLOW 14	  // how far past its cell an icon's badge or caption may draw
 #define SIDE 8 // the cells' margin; the icons sit (cell_w - ICON_PX) / 2 further in
@@ -678,6 +682,14 @@ static lv_obj_t *fo_overlay, *fo_panel;
 
 static void folder_preview_refresh(void);
 
+// Into the hidden holder. Its place on screen is marked for redrawing first:
+// LVGL invalidates an object only where it lands, and in a hidden parent that
+// is nowhere, so the icon would stay painted where it was.
+static void park(lv_obj_t *cell) {
+	lv_obj_invalidate(cell);
+	lv_obj_set_parent(cell, holder);
+}
+
 static void layout_all(bool animate) {
 	lv_obj_update_layout(root);
 	for (int p = 0; p < n_pages; p++) {
@@ -721,7 +733,7 @@ static void layout_all(bool animate) {
 		} else {
 			lv_anim_delete(cell, anim_x_cb);
 			lv_anim_delete(cell, anim_y_cb);
-			lv_obj_set_parent(cell, holder);
+			park(cell);
 		}
 		set_label_shown(folder[i], true);
 	}
@@ -729,7 +741,7 @@ static void layout_all(bool animate) {
 		lv_obj_t *cell = cell_of(hidden[i]);
 		lv_anim_delete(cell, anim_x_cb);
 		lv_anim_delete(cell, anim_y_cb);
-		lv_obj_set_parent(cell, holder);
+		park(cell);
 	}
 	if (drag_code != WIDGET_CODE && w_box) {
 		reparent_in_place(w_box, page_obj[widget_page]);
@@ -850,11 +862,17 @@ static void badges_shown(bool shown) {
 	}
 }
 
+static bool bar_was_hidden; // the status bar's state before editing hid it
+
+bool springboard_editing(void) { return editing; }
+
 static void edit_begin(void) {
 	if (editing) {
 		return;
 	}
 	editing = true;
+	bar_was_hidden = topbar_is_hidden();
+	topbar_set_hidden(true);
 	lv_obj_set_hidden(dots_box, true);
 	lv_obj_set_hidden(done_btn, false);
 	lv_obj_set_hidden(add_btn, false);
@@ -883,6 +901,9 @@ static void edit_end(void) {
 	lv_obj_set_hidden(add_btn, true);
 	badges_shown(false);
 	lv_obj_set_hidden(dots_box, false);
+	if (!bar_was_hidden) {
+		topbar_set_hidden(false);
+	}
 	compact_pages();
 	model_save();
 }
@@ -1036,7 +1057,7 @@ static void folder_close(void) {
 		if (folder[i] != drag_code) {
 			lv_anim_delete(cell, anim_x_cb);
 			lv_anim_delete(cell, anim_y_cb);
-			lv_obj_set_parent(cell, holder);
+			park(cell);
 		}
 	}
 	lv_anim_delete(fo_overlay, fade_cb);
@@ -1340,7 +1361,7 @@ static void drag_drop(lv_obj_t *cell) {
 		folder_highlight(false);
 		drag_code = NO_CODE;
 		lv_image_set_scale(lv_obj_get_child(cell, 0), 256);
-		lv_obj_set_parent(cell, holder);
+		park(cell);
 		layout_all(true);
 		model_save();
 		return;
@@ -2372,12 +2393,16 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 		lv_obj_set_style_bg_color(dot[p], sb_ink(), 0);
 	}
 
-	// While editing: + (icons that are on no page) and Done, side by side.
-	int bar_x = (W - (56 + 12 + 120)) / 2;
+	// While editing: + (icons that are on no page) and Done, side by side at the
+	// top left, where the status bar is (it steps aside while editing, as on a
+	// phone). Short enough to stay above the first row's badges, which reach up
+	// into that strip, so they cover nothing: not a badge, not an icon, not the
+	// dock.
+	int btn_h = EDIT_BTN_H, btn_y = EDIT_BTN_Y;
 	add_btn = lv_obj_create(root);
 	lv_obj_remove_style_all(add_btn);
-	lv_obj_set_size(add_btn, 56, 40);
-	lv_obj_set_pos(add_btn, bar_x, dots_y - 14);
+	lv_obj_set_size(add_btn, EDIT_ADD_W, btn_h);
+	lv_obj_set_pos(add_btn, SIDE, btn_y);
 	lv_obj_set_style_radius(add_btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(add_btn, sb_ink(), 0);
 	sb_panel(add_btn, 90);
@@ -2393,8 +2418,6 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 
 	done_btn = lv_obj_create(root);
 	lv_obj_remove_style_all(done_btn);
-	lv_obj_set_size(done_btn, 120, 40);
-	lv_obj_set_pos(done_btn, bar_x + 56 + 12, dots_y - 14);
 	lv_obj_set_style_radius(done_btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(done_btn, sb_ink(), 0);
 	sb_panel(done_btn, 90);
@@ -2406,6 +2429,11 @@ void springboard_init(gui_config_t *config, lv_obj_t *screen) {
 	lv_obj_set_style_text_font(done_label, &font_ui_20_bold, 0);
 	lv_obj_set_style_text_color(done_label, sb_ink(), 0);
 	lv_obj_center(done_label);
+	// As wide as its word (translations run longer).
+	lv_point_t done_size;
+	lv_text_get_size(&done_size, tr("done"), &font_ui_20_bold, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_obj_set_size(done_btn, done_size.x + 32, btn_h);
+	lv_obj_set_pos(done_btn, SIDE + EDIT_ADD_W + EDIT_BTN_GAP, btn_y);
 	lv_obj_set_hidden(done_btn, true);
 
 	dock_bg = plain(root);

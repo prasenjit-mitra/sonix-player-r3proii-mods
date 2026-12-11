@@ -28,6 +28,7 @@
 #include "src/system/audio/usbdac.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/shell/springboard.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/system/remote/airplay.h"
@@ -481,7 +482,7 @@ static bool raised_topbar;
 static void restore_topbar(void) {
 	if (raised_topbar) {
 		raised_topbar = false;
-		if (player_sheet_is_open()) {
+		if (player_sheet_is_open() || springboard_editing()) {
 			topbar_set_hidden(true);
 		}
 	}

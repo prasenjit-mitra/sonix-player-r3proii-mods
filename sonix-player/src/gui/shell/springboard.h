@@ -40,4 +40,7 @@ void springboard_reset_layout(void);
 // editing, else goes back to the first page.
 void springboard_home_swipe(void);
 
+// Whether the home is being edited (its status bar is put away meanwhile).
+bool springboard_editing(void);
+
 #endif
