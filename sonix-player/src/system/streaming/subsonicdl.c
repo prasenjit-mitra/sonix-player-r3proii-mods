@@ -37,6 +37,7 @@ typedef struct job {
 	char artist[SUBSONICDL_NAME_MAX];
 	char title[SUBSONICDL_TITLE_MAX];
 	char account[SUBSONIC_NAME_MAX + 64]; // subsonic_display_name() when it was queued
+	char art_url[SUBSONIC_URL_MAX];		  // a track's cover, saved beside it as <key>.jpg
 	struct job *next;
 } job_t;
 
@@ -52,6 +53,8 @@ static int queue_len;
 static char now_title[SUBSONICDL_TITLE_MAX];
 static bool worker_started;
 static volatile bool cancel_now;
+static volatile long now_done, now_total; // the file downloading: bytes so far, of how many
+static bool finished_all;				  // the queue ran dry since last asked (subsonicdl_take_finished)
 static void (*changed_cb)(void);
 
 // ---------------------------------------------------------------------------
@@ -190,6 +193,8 @@ static void set_add_key(set_t *s, const char *key) {
 	snprintf(s->keys[s->nkeys++], SUBSONICDL_KEY_MAX, "%s", key);
 }
 
+static void sibling(const char *path, const char *ext, char *out, size_t size);
+
 static void load_index(void) {
 	char path[600];
 	snprintf(path, sizeof(path), "%s/index.tsv", root);
@@ -261,6 +266,32 @@ static void load_index(void) {
 	if (dropped) {
 		save_index();
 	}
+	// Downloads made before each track got its own cover: the set's, copied
+	// beside the tracks that have none.
+	for (int i = 0; i < nset; i++) {
+		FILE *in = sets[i].s.cover[0] ? fopen(sets[i].s.cover, "rb") : NULL;
+		if (!in) {
+			continue;
+		}
+		static char art[COVER_LIMIT];
+		size_t len = fread(art, 1, sizeof(art), in);
+		fclose(in);
+		for (int k = 0; k < sets[i].nkeys; k++) {
+			trk_t *t = find_trk(sets[i].keys[k]);
+			char jpg[620];
+			if (!t || len == 0) {
+				continue;
+			}
+			sibling(t->t.path, ".jpg", jpg, sizeof(jpg));
+			if (access(jpg, F_OK) != 0) {
+				FILE *out = fopen(jpg, "wb");
+				if (out) {
+					fwrite(art, 1, len, out);
+					fclose(out);
+				}
+			}
+		}
+	}
 	printf("subsonicdl: %d tracks, %d albums and playlists downloaded\n", ntrk, nset);
 }
 
@@ -319,6 +350,8 @@ static bool fetch_to(const char *url, const char *path) {
 	FILE *f = fopen(tmp, "wb");
 	bool ok = f != NULL;
 	long done = 0;
+	now_done = 0;
+	now_total = st.content_length;
 	static char buf[64 * 1024];
 	while (ok && !cancel_now) {
 		int n = http_stream_read(&st, buf, (int)sizeof(buf));
@@ -329,6 +362,7 @@ static bool fetch_to(const char *url, const char *path) {
 			ok = false;
 		}
 		done += n > 0 ? n : 0;
+		now_done = done;
 	}
 	long total = st.content_length;
 	http_stream_close(&st);
@@ -369,11 +403,23 @@ static void fetch_lyrics(const job_t *job, const char *track_path) {
 	free(text);
 }
 
+// `path` with its extension changed to `ext` (".lrc", ".jpg").
+static void sibling(const char *path, const char *ext, char *out, size_t size) {
+	snprintf(out, size, "%s", path);
+	char *dot = strrchr(out, '.');
+	if (dot) {
+		snprintf(dot, size - (size_t)(dot - out), "%s", ext);
+	}
+}
+
 static void *worker(void *arg) {
 	(void)arg;
 	for (;;) {
 		pthread_mutex_lock(&lock);
 		while (!queue_head) {
+			if (now_title[0]) {
+				finished_all = true; // the last one just went by
+			}
 			now_title[0] = '\0';
 			pthread_cond_wait(&wake, &lock);
 		}
@@ -403,6 +449,13 @@ static void *worker(void *arg) {
 			bool ok = fetch_to(job->url, path);
 			if (ok && !job->cover) {
 				fetch_lyrics(job, path);
+				// The cover beside it under the same name, which the player and
+				// the lists pick up: a server's files rarely carry their own.
+				if (job->art_url[0]) {
+					char art[620];
+					sibling(path, ".jpg", art, sizeof(art));
+					fetch_to(job->art_url, art);
+				}
 			}
 			pthread_mutex_lock(&lock);
 			if (job->cover) {
@@ -522,6 +575,7 @@ int subsonicdl_add(const subsonic_track_t *tracks, int count, subsonicdl_kind_t 
 			have->t.duration = t->duration;
 			snprintf(job->key, sizeof(job->key), "%s", key);
 			snprintf(job->sid, sizeof(job->sid), "%s", t->sid);
+			snprintf(job->art_url, sizeof(job->art_url), "%s", t->cover);
 			snprintf(job->artist, sizeof(job->artist), "%s", t->artist);
 			snprintf(job->title, sizeof(job->title), "%s", t->title);
 			snprintf(job->account, sizeof(job->account), "%s", subsonic_display_name());
@@ -595,14 +649,26 @@ int subsonicdl_track_count(void) {
 	return n;
 }
 
-int subsonicdl_pending(char *now, size_t now_size) {
+int subsonicdl_pending(char *now, size_t now_size, int *percent) {
 	pthread_mutex_lock(&lock);
 	int n = queue_len + (now_title[0] ? 1 : 0);
 	if (now && now_size) {
 		snprintf(now, now_size, "%s", now_title);
 	}
+	if (percent) {
+		long total = now_total, done = now_done;
+		*percent = now_title[0] && total > 0 ? (int)(done * 100 / total) : -1;
+	}
 	pthread_mutex_unlock(&lock);
 	return n;
+}
+
+bool subsonicdl_take_finished(void) {
+	pthread_mutex_lock(&lock);
+	bool was = finished_all;
+	finished_all = false;
+	pthread_mutex_unlock(&lock);
+	return was;
 }
 
 // ---------------------------------------------------------------------------
@@ -611,13 +677,11 @@ int subsonicdl_pending(char *now, size_t now_size) {
 
 // The track's files and entry (lock held).
 static void drop_trk(trk_t *t) {
-	char lrc[620];
-	snprintf(lrc, sizeof(lrc), "%s", t->t.path);
-	char *dot = strrchr(lrc, '.');
-	if (dot) {
-		snprintf(dot, sizeof(lrc) - (size_t)(dot - lrc), ".lrc");
-		unlink(lrc);
-	}
+	char side[620];
+	sibling(t->t.path, ".lrc", side, sizeof(side));
+	unlink(side);
+	sibling(t->t.path, ".jpg", side, sizeof(side));
+	unlink(side);
 	unlink(t->t.path);
 	int at = (int)(t - trks);
 	memmove(trks + at, trks + at + 1, (size_t)(ntrk - at - 1) * sizeof(*trks));

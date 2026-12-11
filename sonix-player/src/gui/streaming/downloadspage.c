@@ -280,7 +280,10 @@ static void row_menu_cb(lv_event_t *e) {
 // A row as on a server's lists: a picture, the name and a line under it, and
 // a ⋮ to delete it; a tick in front in select mode. `dim` for a track still
 // to download. `art` is a cover file, or with `art_is_track` a track.
+static lv_obj_t *last_line; // the line under the title of the row add_row() made last
+
 static void add_row(lv_obj_t *parent, const char *key, bool set, const char *name, const char *line, bool dim, open_fn open, int index, const char *art, bool art_is_track) {
+	last_line = NULL;
 	row_info_t *info = calloc(1, sizeof(*info));
 	if (!info) {
 		return;
@@ -351,6 +354,7 @@ static void add_row(lv_obj_t *parent, const char *key, bool set, const char *nam
 	lv_obj_set_height(title, lv_font_get_line_height(&font_ui_22)); // one line, then "...
 	if (line && line[0]) {
 		lv_obj_t *under = lv_label_create(col);
+		last_line = under;
 		lv_obj_set_width(under, lv_pct(100));
 		lv_label_set_long_mode(under, LV_LABEL_LONG_DOT);
 		lv_label_set_text(under, line);
@@ -424,32 +428,44 @@ static void play_track(int index) {
 		paths[n++] = tracks[i].path;
 	}
 	device_state_play_list(paths, n, start);
-	player_sheet_open(true);
+	player_refresh_now_playing(); // as the library's lists do: the player reads the new track now
+	switch_screen(player_screen);
 }
+
+static lv_obj_t *downloading_line; // on the track page, the line of the track downloading
 
 static void rebuild_tracks(void) {
 	if (!tracks_container) {
 		return;
 	}
+	downloading_line = NULL;
 	lv_obj_clean(tracks_container);
 	track_count = subsonicdl_tracks(tracks_set[0] ? tracks_set : NULL, tracks, TRACKS_MAX);
 	if (track_count == 0) {
 		note(tracks_container, tr("navidrome_dl_empty"));
 	}
 	char pending_now[SUBSONICDL_TITLE_MAX];
-	subsonicdl_pending(pending_now, sizeof(pending_now));
+	int percent = -1;
+	subsonicdl_pending(pending_now, sizeof(pending_now), &percent);
 	for (int i = 0; i < track_count; i++) {
 		const subsonicdl_track_t *t = &tracks[i];
 		char line[320], length[16];
 		duration_text(t->duration, length, sizeof(length));
 		if (!t->done) {
-			snprintf(line, sizeof(line), "%s", tr(strcmp(pending_now, t->title) == 0 ? "navidrome_dl_downloading" : "navidrome_dl_waiting"));
+			if (strcmp(pending_now, t->title) == 0 && percent >= 0) {
+				snprintf(line, sizeof(line), tr("navidrome_dl_downloading_pct"), percent);
+			} else {
+				snprintf(line, sizeof(line), "%s", tr(strcmp(pending_now, t->title) == 0 ? "navidrome_dl_downloading" : "navidrome_dl_waiting"));
+			}
 		} else if (tracks_set[0]) {
 			snprintf(line, sizeof(line), "%s \xC2\xB7 %s", t->artist, length);
 		} else {
 			snprintf(line, sizeof(line), "%s \xC2\xB7 %s \xC2\xB7 %s", t->artist, length, t->server);
 		}
 		add_row(tracks_container, t->key, false, t->title, line, !t->done, play_track, i, t->done ? t->path : NULL, true);
+		if (!t->done && strcmp(pending_now, t->title) == 0) {
+			downloading_line = last_line; // the one tick_cb keeps up to date
+		}
 	}
 	bar_room(tracks_container, tracks_screen);
 	bar_refresh(tracks_bar);
@@ -495,7 +511,9 @@ static void rebuild_sets(void) {
 	for (int i = 0; i < n; i++) {
 		char line[400];
 		if (list[i].done < list[i].count) {
-			snprintf(line, sizeof(line), "%s \xC2\xB7 %s \xC2\xB7 %d / %d", list[i].artist, list[i].server, list[i].done, list[i].count);
+			char progress[64];
+			snprintf(progress, sizeof(progress), tr("navidrome_dl_set_progress"), list[i].done + 1, list[i].count);
+			snprintf(line, sizeof(line), "%s \xC2\xB7 %s", list[i].artist, progress);
 		} else {
 			char count[48];
 			snprintf(count, sizeof(count), tr(list[i].count == 1 ? "playlist_track_2" : "playlist_tracks"), list[i].count);
@@ -550,6 +568,52 @@ static void set_count(lv_obj_t *label, int n) {
 	}
 }
 
+// What is coming, on the main page: the song downloading with how far it is,
+// and how many are left. Refreshed every second while it shows.
+static lv_obj_t *progress_label;
+
+static void progress_refresh(void) {
+	if (!progress_label) {
+		return;
+	}
+	char now[SUBSONICDL_TITLE_MAX];
+	int percent = -1;
+	int pending = subsonicdl_pending(now, sizeof(now), &percent);
+	lv_obj_set_hidden(progress_box, pending == 0);
+	if (pending > 0) {
+		char text[320], pct[16] = "";
+		if (percent >= 0) {
+			snprintf(pct, sizeof(pct), " (%d%%)", percent);
+		}
+		snprintf(text, sizeof(text), tr("navidrome_dl_progress"), now[0] ? now : "...", pct, pending);
+		lv_label_set_text(progress_label, text);
+	}
+}
+
+// Once a second: the progress line, and "finished" once the queue runs dry
+// (on whatever page is showing: the download went on behind it).
+static void tick_cb(lv_timer_t *t) {
+	(void)t;
+	if (subsonicdl_take_finished()) {
+		toast_success("navidrome_dl_finished");
+		if (lv_screen_active() == downloads_screen) {
+			rebuild_main();
+		}
+	}
+	if (lv_screen_active() == downloads_screen) {
+		progress_refresh();
+	}
+	if (lv_screen_active() == tracks_screen && downloading_line && !selecting) {
+		int percent = -1;
+		subsonicdl_pending(NULL, 0, &percent);
+		if (percent >= 0) {
+			char text[64];
+			snprintf(text, sizeof(text), tr("navidrome_dl_downloading_pct"), percent);
+			lv_label_set_text(downloading_line, text);
+		}
+	}
+}
+
 static void rebuild_main(void) {
 	if (!main_container) {
 		return;
@@ -559,16 +623,7 @@ static void rebuild_main(void) {
 	set_count(count_albums, album_count);
 	set_count(count_playlists, playlist_count);
 
-	lv_obj_clean(progress_box);
-	char now[SUBSONICDL_TITLE_MAX];
-	int pending = subsonicdl_pending(now, sizeof(now));
-	lv_obj_set_hidden(progress_box, pending == 0);
-	if (pending > 0) {
-		char text[256];
-		snprintf(text, sizeof(text), tr("navidrome_dl_progress"), now[0] ? now : "...", pending);
-		note(progress_box, text);
-		settingsrow_action(progress_box, "navidrome_dl_cancel", cancel_cb, NULL);
-	}
+	progress_refresh();
 }
 
 // The download thread finished something: read again, unless the user is
@@ -647,6 +702,12 @@ void downloadspage_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_bottom(progress_box, 8, 0);
 	lv_obj_set_event_bubble(progress_box, true);
 	lv_obj_set_hidden(progress_box, true);
+	progress_label = lv_label_create(progress_box);
+	lv_label_set_long_mode(progress_label, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(progress_label, lv_pct(100));
+	lv_obj_add_style(progress_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(progress_label, &font_ui_20, 0);
+	settingsrow_action(progress_box, "navidrome_dl_cancel", cancel_cb, NULL);
 	settingsrow_add(main_container, "music_all_tracks", &count_all, all_cb, NULL);
 	settingsrow_add(main_container, "albums", &count_albums, albums_cb, NULL);
 	settingsrow_add(main_container, "playlists", &count_playlists, playlists_cb, NULL);
@@ -658,6 +719,7 @@ void downloadspage_init(gui_config_t *cfg) {
 	sets_screen = list_page(&sets_container, &sets_title, &sets_bar, cfg);
 	tracks_screen = list_page(&tracks_container, &tracks_title, &tracks_bar, cfg);
 
+	lv_timer_create(tick_cb, 1000, NULL);
 	art_timer = lv_timer_create(art_tick, 40, NULL);
 	lv_timer_pause(art_timer);
 

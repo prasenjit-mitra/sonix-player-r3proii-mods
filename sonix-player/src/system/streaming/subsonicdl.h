@@ -75,9 +75,11 @@ int subsonicdl_track_count(void);
 bool subsonicdl_remove_set(const char *key);
 bool subsonicdl_remove_track(const char *key);
 
-// The queue: how many tracks are still to come, and the title of the one
-// downloading ("" when idle).
-int subsonicdl_pending(char *now, size_t now_size);
+// The queue: how many tracks are still to come, the title of the one
+// downloading ("" when idle) and how far it is (percent, -1 unknown).
+int subsonicdl_pending(char *now, size_t now_size, int *percent);
+// Whether the queue ran dry since last asked: for a "finished" note, once.
+bool subsonicdl_take_finished(void);
 void subsonicdl_cancel(void);
 
 // Called from the download thread whenever something finished or failed, for
