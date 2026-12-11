@@ -27,6 +27,12 @@ static char server[256]; // "http://host:4533", no trailing slash
 static char user[128];
 static char password[128];
 static char display_name[SUBSONIC_NAME_MAX + 64];
+// What the server says it is ("navidrome", "gonic"...: the OpenSubsonic
+// "type" every answer carries), "" when it says nothing. Noted from any answer,
+// so a server signed in to before this was kept still gets named; read by the
+// interface while the workers write it, hence the lock.
+static char server_kind[32];
+static pthread_mutex_t kind_lock = PTHREAD_MUTEX_INITIALIZER;
 static int format = SUBSONIC_FORMAT_ORIGINAL;
 
 static __thread char last_error[256];
@@ -94,6 +100,7 @@ void subsonic_init(void) {
 	}
 	if (subsonic_logged_in()) {
 		make_display_name();
+		snprintf(server_kind, sizeof(server_kind), "%s", config_get("subsonic", "kind", ""));
 	}
 	printf("subsonic: %s\n", subsonic_logged_in() ? "saved account" : "no account");
 }
@@ -113,9 +120,30 @@ void subsonic_set_format(int wanted) {
 	config_save();
 }
 
+void subsonic_server_kind(char *out, size_t size) {
+	pthread_mutex_lock(&kind_lock);
+	snprintf(out, size, "%s", subsonic_logged_in() ? server_kind : "");
+	pthread_mutex_unlock(&kind_lock);
+}
+
+static void set_kind(const char *kind) {
+	pthread_mutex_lock(&kind_lock);
+	bool changed = strcmp(server_kind, kind) != 0;
+	if (changed) {
+		snprintf(server_kind, sizeof(server_kind), "%s", kind);
+	}
+	pthread_mutex_unlock(&kind_lock);
+	if (changed) {
+		config_set("subsonic", "kind", kind);
+		config_save();
+		printf("subsonic: the server is %s\n", kind[0] ? kind : "not saying what it is");
+	}
+}
+
 void subsonic_logout(void) {
 	password[0] = '\0';
 	display_name[0] = '\0';
+	set_kind("");
 	config_set("subsonic", "secret", "");
 	config_save();
 	printf("subsonic: signed out\n");
@@ -219,6 +247,14 @@ static int api_call(const char *method, const char *params, char **body, json_do
 		*body = NULL;
 		return -1;
 	}
+	char kind[sizeof(server_kind)] = "";
+	json_obj_str(doc, resp, "type", kind, sizeof(kind));
+	for (char *c = kind; *c; c++) {
+		if (*c >= 'A' && *c <= 'Z') {
+			*c = (char)(*c - 'A' + 'a');
+		}
+	}
+	set_kind(kind);
 	return resp;
 }
 

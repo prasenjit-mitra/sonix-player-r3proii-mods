@@ -42,6 +42,7 @@ MAP = {
     "icon_menu_smart_rated": "smart_rated",
     "icon_menu_smart_never": "smart_never",
     "icon_menu_navidrome": "navidrome",
+    "icon_menu_server": "server",
     "icon_menu_streaming": "streaming",
     "icon_menu_wireless": "wireless",
     "icon_menu_wifi_settings": "wifi_settings",
@@ -81,11 +82,35 @@ def c_array(data):
                      for i in range(0, len(data), 12))
 
 
+# Descriptors of our own that Sonix has none of: made here at this size the
+# first time, filled like the rest afterwards.
+NEW = {"icon_menu_server": 112}
+
+
+def add_descriptor(text, hpath, sym, px):
+    text = text.rstrip("\n") + (
+        "\n\n// %s, %dx%d\nstatic const uint8_t %s_data[] = {\n0\n};\n\n"
+        "const lv_image_dsc_t %s = {\n\t.header = {\n\t\t.magic = LV_IMAGE_HEADER_MAGIC,\n"
+        "\t\t.cf = LV_COLOR_FORMAT_ARGB8888,\n\t\t.w = %d,\n\t\t.h = %d,\n\t\t.stride = %d,\n\t},\n"
+        "\t.data_size = sizeof(%s_data),\n\t.data = %s_data,\n};\n" % (sym, px, px, sym, sym, px, px, px * 4, sym, sym))
+    h = open(hpath).read()
+    if "lv_image_dsc_t %s;" % sym not in h:
+        h = h.replace("\n\n#endif // ICONS_H", "\nextern const lv_image_dsc_t %s;\n\n#endif // ICONS_H" % sym)
+        open(hpath, "w").write(h)
+    return text
+
+
 def main():
     path = os.path.join(sys.argv[1], "src/gui/shell/icons.c")
+    hpath = os.path.join(sys.argv[1], "src/gui/shell/icons.h")
     text = open(path).read()
     for sym, name in MAP.items():
-        hdr = re.search(r"const lv_image_dsc_t %s = \{.*?\.cf = (\w+),\s*\.w = (\d+),\s*\.h = (\d+)," % sym, text, re.S)
+        # const until gen_eink_icons.py takes it off the ones it swaps
+        pat_hdr = r"(?:const )?lv_image_dsc_t %s = \{.*?\.cf = (\w+),\s*\.w = (\d+),\s*\.h = (\d+)," % sym
+        hdr = re.search(pat_hdr, text, re.S)
+        if not hdr and sym in NEW:
+            text = add_descriptor(text, hpath, sym, NEW[sym])
+            hdr = re.search(pat_hdr, text, re.S)
         assert hdr, sym
         cf, w, h = hdr.group(1), int(hdr.group(2)), int(hdr.group(3))
         assert cf == "LV_COLOR_FORMAT_ARGB8888" and w == h, (sym, cf, w, h)

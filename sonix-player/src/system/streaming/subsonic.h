@@ -88,6 +88,9 @@ const char *subsonic_server(void);		 // the address as saved, for the sign-in pa
 // Checks the server and the account (ping) and keeps them on success.
 bool subsonic_login(const char *server, const char *username, const char *password);
 void subsonic_logout(void);
+// What the signed-in server says it is, in lower case ("navidrome", "gonic",
+// "airsonic-advanced"...), or "" when it does not say or nobody is signed in.
+void subsonic_server_kind(char *out, size_t size);
 const char *subsonic_last_error(void);
 
 // The lists. Each fills `out` with up to `max` entries starting at `offset`

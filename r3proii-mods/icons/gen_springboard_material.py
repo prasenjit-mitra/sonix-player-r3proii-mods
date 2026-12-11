@@ -62,9 +62,9 @@ def main():
 
     # Out with every earlier block and declaration.
     c = re.sub(r"\n*%s[^\n]*\nstatic const uint8_t icon_sb[mw]?_\w+_data\[\] = \{.*?\n\};\n\n"
-               r"const lv_image_dsc_t icon_sb[mw]?_\w+ = \{.*?\n\};\n" % re.escape(TAG), "\n", c, flags=re.S)
+               r"(?:const )?lv_image_dsc_t icon_sb[mw]?_\w+ = \{.*?\n\};\n" % re.escape(TAG), "\n", c, flags=re.S)
     c = c.rstrip("\n") + "\n"
-    h = re.sub(r"extern const lv_image_dsc_t icon_sb[mw]?_\w+;\n", "", h)
+    h = re.sub(r"extern (?:const )?lv_image_dsc_t icon_sb[mw]?_\w+;\n", "", h)
 
     sheet = None
     if preview:

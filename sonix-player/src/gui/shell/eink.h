@@ -36,6 +36,12 @@ void eink_attach_display(lv_display_t *disp);
 void eink_filter_set(eink_mode_t mode);
 eink_mode_t eink_filter_mode(void);
 
+// Draws `dsc` with the pixels of `as` (same size and format), in the plain look
+// and the e-ink one alike, until called again with as = NULL: the Subsonic tile
+// wears a neutral server icon for any server but Navidrome. Swapping the
+// pixels rather than the pointer reaches every image already showing it.
+void eink_icon_show_as(lv_image_dsc_t *dsc, const lv_image_dsc_t *as);
+
 // The same filter on a picture of the screen drawn outside LVGL (the charging
 // screen, chargescreen.c): `w` x `h` RGB565 pixels, `stride` bytes a row, in
 // place. False, leaving it alone, for EINK_OFF or when the tables cannot be

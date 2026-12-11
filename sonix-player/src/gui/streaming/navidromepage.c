@@ -7,6 +7,7 @@
 #include <malloc.h>
 
 #include "src/gui/shell/confirm.h"
+#include "src/gui/shell/eink.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -886,12 +887,76 @@ static void fill_list(int from) {
 }
 
 // ---------------------------------------------------------------------------
+// the server's own name
+// ---------------------------------------------------------------------------
+
+// The tile, the menu entry and this page are called after the server they talk
+// to -- "Subsonic" (the language's text) until it is known -- and wear
+// Navidrome's disc only for Navidrome, a neutral server icon for anything else.
+static const struct {
+	const char *kind, *name;
+} SERVER_NAMES[] = {
+	{"navidrome", "Navidrome"},	  {"gonic", "Gonic"},
+	{"airsonic", "Airsonic"},	  {"airsonic-advanced", "Airsonic"},
+	{"ampache", "Ampache"},		  {"lms", "LMS"},
+	{"supysonic", "Supysonic"},	  {"funkwhale", "Funkwhale"},
+	{"nextcloud music", "Nextcloud Music"}, {"jellyfin", "Jellyfin"},
+	{"subsonic", "Subsonic"},
+};
+
+static void server_name(const char *kind, char *out, size_t size) {
+	out[0] = '\0';
+	if (!kind[0]) {
+		return;
+	}
+	for (size_t i = 0; i < sizeof(SERVER_NAMES) / sizeof(SERVER_NAMES[0]); i++) {
+		if (strcmp(kind, SERVER_NAMES[i].kind) == 0) {
+			snprintf(out, size, "%s", SERVER_NAMES[i].name);
+			return;
+		}
+	}
+	// One nobody listed: its own word, capitalised ("my-server" -> "My Server").
+	size_t n = 0;
+	bool start = true;
+	for (const char *c = kind; *c && n + 1 < size; c++) {
+		char ch = *c == '-' || *c == '_' ? ' ' : *c;
+		if (start && ch >= 'a' && ch <= 'z') {
+			ch = (char)(ch - 'a' + 'A');
+		}
+		start = ch == ' ';
+		out[n++] = ch;
+	}
+	out[n] = '\0';
+}
+
+void navidromepage_name_refresh(void) {
+	static bool named;
+	static char named_kind[32];
+	char kind[sizeof(named_kind)];
+	subsonic_server_kind(kind, sizeof(kind));
+	if (named && strcmp(kind, named_kind) == 0) {
+		return;
+	}
+	named = true;
+	snprintf(named_kind, sizeof(named_kind), "%s", kind);
+
+	char name[48];
+	server_name(kind, name, sizeof(name));
+	lang_set_override("navidrome", name);
+	bool navidrome = strcmp(kind, "navidrome") == 0;
+	eink_icon_show_as(&icon_sb_navidrome, navidrome ? NULL : &icon_sb_server);
+	eink_icon_show_as(&icon_sbm_navidrome, navidrome ? NULL : &icon_sbm_server);
+	eink_icon_show_as(&icon_menu_navidrome, navidrome ? NULL : &icon_menu_server);
+}
+
+// ---------------------------------------------------------------------------
 // what comes back from the worker, on the GUI thread
 // ---------------------------------------------------------------------------
 
 static void job_done_cb(void *user) {
 	(void)user;
 	busy_hide();
+	navidromepage_name_refresh(); // any answer may be the first to say what the server is
 
 	if (result_error[0]) {
 		gui_notify_popup(result_error);
@@ -2279,6 +2344,7 @@ static void quality_pick_cb(lv_event_t *e) {
 static void do_logout(void *user) {
 	(void)user;
 	subsonic_logout();
+	navidromepage_name_refresh();
 	// And the tracks downloaded for that account are of no use to anyone, nor
 	// the covers of its lists.
 	subsoniccache_clear();
@@ -2512,7 +2578,7 @@ static void build_list_page(gui_config_t *cfg) {
 }
 
 void navidromepage_init(gui_config_t *cfg) {
-
+	navidromepage_name_refresh(); // before anything is built under the name
 
 	navidrome_screen = lv_obj_create(NULL);
 	home_container = settingsrow_page(navidrome_screen, cfg, "navidrome");

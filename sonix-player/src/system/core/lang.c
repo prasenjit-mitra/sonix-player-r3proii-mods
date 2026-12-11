@@ -253,7 +253,15 @@ static void path_for(char *out, size_t out_size, const char *name) {
 static const table_t *from_table;
 static const table_t *to_table;
 
+// While lang_set_override() relabels: the one text that changes, and its new
+// form. Everything else is left exactly as it is.
+static const char *swap_from;
+static const char *swap_to;
+
 static const char *convert_text(const char *shown) {
+	if (swap_from) {
+		return strcmp(shown, swap_from) == 0 ? swap_to : shown;
+	}
 	const char *key = table_find_by_value(from_table, shown);
 	if (!key) {
 		key = shown; // already the source language
@@ -343,10 +351,7 @@ static void relabel_tree(lv_obj_t *obj) {
 	}
 }
 
-static void relabel_everything(const table_t *from, const table_t *to) {
-	from_table = from;
-	to_table = to;
-
+static void relabel_all_screens(void) {
 	lv_display_t *disp = lv_display_get_default();
 	if (!disp) {
 		return;
@@ -359,8 +364,29 @@ static void relabel_everything(const table_t *from, const table_t *to) {
 	relabel_tree(lv_display_get_layer_bottom(disp));
 	relabel_tree(lv_display_get_layer_top(disp));
 	relabel_tree(lv_display_get_layer_sys(disp));
+}
 
+static void relabel_everything(const table_t *from, const table_t *to) {
+	from_table = from;
+	to_table = to;
+	relabel_all_screens();
 	from_table = to_table = NULL;
+}
+
+// lang_set_override()'s texts, looked at before the language's own.
+#define OVERRIDE_MAX 4
+static struct {
+	char key[48];
+	char text[64];
+} overrides[OVERRIDE_MAX];
+
+static const char *override_find(const char *key) {
+	for (int i = 0; i < OVERRIDE_MAX; i++) {
+		if (overrides[i].key[0] && strcmp(overrides[i].key, key) == 0) {
+			return overrides[i].text;
+		}
+	}
+	return NULL;
 }
 
 // ---------------------------------------------------------------------------
@@ -405,11 +431,53 @@ const char *tr(const char *text) {
 	if (!text) {
 		return "";
 	}
+	const char *forced = override_find(text);
+	if (forced) {
+		return forced;
+	}
 	const char *found = table_find(&live, text);
 	return found ? found : text;
 }
 
 const char *lang_current(void) { return current; }
+
+void lang_set_override(const char *key, const char *text) {
+	if (!key || !key[0] || strlen(key) >= sizeof(overrides[0].key)) {
+		return;
+	}
+	char before[sizeof(overrides[0].text)];
+	snprintf(before, sizeof(before), "%s", tr(key));
+
+	int slot = -1;
+	for (int i = 0; i < OVERRIDE_MAX && slot < 0; i++) {
+		if (strcmp(overrides[i].key, key) == 0) {
+			slot = i;
+		}
+	}
+	if (text && text[0]) {
+		for (int i = 0; i < OVERRIDE_MAX && slot < 0; i++) {
+			if (!overrides[i].key[0]) {
+				slot = i;
+			}
+		}
+		if (slot < 0) {
+			return;
+		}
+		snprintf(overrides[slot].key, sizeof(overrides[slot].key), "%s", key);
+		snprintf(overrides[slot].text, sizeof(overrides[slot].text), "%s", text);
+	} else if (slot >= 0) {
+		overrides[slot].key[0] = '\0';
+	}
+
+	char after[sizeof(overrides[0].text)];
+	snprintf(after, sizeof(after), "%s", tr(key));
+	if (strcmp(before, after) != 0) {
+		swap_from = before;
+		swap_to = after;
+		relabel_all_screens();
+		swap_from = swap_to = NULL;
+	}
+}
 
 static bool read_declared_name(const char *name, char *out, size_t size);
 

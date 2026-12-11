@@ -94,6 +94,17 @@ ICONS = {
         '<path d="M0 0 L39.6 -39.6 A56 56 0 0 1 56 0 Z" fill="#FFFFFF" fill-opacity="0.10"/>'
         '<circle r="23" fill="#8C9EFF"/><path d="M-23 0 A23 23 0 0 0 23 0 Z" fill="#536DFE"/>'
         '<circle r="4.5" fill="#1A1F4E"/>', True),
+    # Any Subsonic server other than Navidrome: two rack units and a note.
+    "server": ("Subsonic", "#00897B", "",
+        '<rect x="-46" y="-44" width="92" height="38" rx="9" fill="#E0F2F1"/>'
+        '<rect x="-46" y="2" width="92" height="38" rx="9" fill="#B2DFDB"/>'
+        '<circle cx="-29" cy="-25" r="5.5" fill="#00897B"/><circle cx="-29" cy="21" r="5.5" fill="#00897B"/>'
+        '<rect x="-14" y="-28" width="38" height="6" rx="3" fill="#80CBC4"/>'
+        '<rect x="-14" y="18" width="20" height="6" rx="3" fill="#4DB6AC"/>'
+        '<circle cx="36" cy="34" r="24" fill="#EF6C00"/>'
+        '<rect x="38" y="16" width="5.5" height="25" rx="2" fill="#FFFFFF"/>'
+        '<ellipse cx="33" cy="42" rx="9" ry="7" fill="#FFFFFF"/>'
+        '<path d="M43.5 17 Q55 21 52 33" stroke="#FFFFFF" stroke-width="4.5" fill="none" stroke-linecap="round"/>', True),
     "radio": ("Radio", "#F4511E", "",
         '<path d="M-26 -30 L22 -60" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>'
         '<circle cx="22" cy="-60" r="5" fill="#FFFFFF"/>'
@@ -224,6 +235,11 @@ def icon(name, outpx=96):
 
 
 
+# Icons whose object is already dark on its colour circle (Navidrome's disc):
+# turned over like the others they come out pale, so they keep their tones.
+EINK_KEEP_TONES = {"navidrome"}
+
+
 def icon_eink(name, outpx=96):
     """The same icon as an e-book reader would draw it (the e-ink look,
     modelled on Kindle and Kobo readers): a paper
@@ -247,7 +263,7 @@ def icon_eink(name, outpx=96):
     lum = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
     c = col.lstrip("#")
     circle_lum = (int(c[0:2], 16) * 0.299 + int(c[2:4], 16) * 0.587 + int(c[4:6], 16) * 0.114) / 255
-    if circle_lum > 0.8:
+    if circle_lum > 0.8 or name in EINK_KEEP_TONES:
         tone = OBJ_INK + np.clip(lum, 0, 1) * (1 - OBJ_INK) * 0.92  # dark on light already: keep it
     else:
         tone = np.clip(1.0 - lum, 0, 1)  # light on a colour: white becomes ink

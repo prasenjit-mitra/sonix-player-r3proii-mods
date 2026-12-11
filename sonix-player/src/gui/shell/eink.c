@@ -234,6 +234,15 @@ void eink_attach_display(lv_display_t *disp) {
 // change, so every page that shows one follows without knowing.
 static const uint8_t **icon_normal;
 
+// eink_icon_show_as(): icons drawn with another icon's pixels.
+#define ICON_ALIAS_MAX 4
+static struct {
+	lv_image_dsc_t *dsc;
+	const lv_image_dsc_t *as;
+} icon_alias[ICON_ALIAS_MAX];
+
+static void redraw_all(void);
+
 static void icons_apply(bool eink) {
 	if (EINK_ICON_COUNT <= 0) {
 		return;
@@ -251,6 +260,43 @@ static void icons_apply(bool eink) {
 		EINK_ICONS[i].dsc->data = eink ? EINK_ICONS[i].eink : icon_normal[i];
 		lv_image_cache_drop(EINK_ICONS[i].dsc);
 	}
+	// Then the icons shown as another (eink_icon_show_as), from that one's
+	// pixels in the look just chosen.
+	for (int i = 0; i < ICON_ALIAS_MAX; i++) {
+		if (icon_alias[i].dsc && icon_alias[i].as) {
+			icon_alias[i].dsc->data = icon_alias[i].as->data;
+			lv_image_cache_drop(icon_alias[i].dsc);
+		}
+	}
+}
+
+void eink_icon_show_as(lv_image_dsc_t *dsc, const lv_image_dsc_t *as) {
+	if (!dsc || (as && (as->header.w != dsc->header.w || as->header.h != dsc->header.h || as->header.cf != dsc->header.cf))) {
+		return;
+	}
+	int slot = -1;
+	for (int i = 0; i < ICON_ALIAS_MAX && slot < 0; i++) {
+		if (icon_alias[i].dsc == dsc) {
+			slot = i;
+		}
+	}
+	for (int i = 0; i < ICON_ALIAS_MAX && slot < 0; i++) {
+		if (!icon_alias[i].dsc) {
+			slot = i;
+		}
+	}
+	if (slot < 0 || icon_alias[slot].as == as) {
+		return;
+	}
+	icon_alias[slot].dsc = dsc;
+	icon_alias[slot].as = as;
+	// Every swapped icon put back as the look has it, then the aliases on top:
+	// that is also how one taken away (as == NULL) gets its own pixels back.
+	icons_apply(mode == EINK_GREY);
+	if (!as) {
+		icon_alias[slot].dsc = NULL;
+	}
+	redraw_all();
 }
 
 // Everything on the panel was drawn in the old mode: all of it again.

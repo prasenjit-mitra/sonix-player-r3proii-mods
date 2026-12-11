@@ -294,6 +294,8 @@ extern lv_image_dsc_t icon_sb_wifi_transfer;
 extern lv_image_dsc_t icon_sbm_wifi_transfer;
 extern lv_image_dsc_t icon_sb_navidrome;
 extern lv_image_dsc_t icon_sbm_navidrome;
+extern lv_image_dsc_t icon_sb_server;
+extern lv_image_dsc_t icon_sbm_server;
 extern lv_image_dsc_t icon_sb_radio;
 extern lv_image_dsc_t icon_sbm_radio;
 extern lv_image_dsc_t icon_sb_audiobooks;
@@ -369,5 +371,6 @@ extern lv_image_dsc_t icon_sbm_smart_never;
 extern lv_image_dsc_t icon_sb_bluetooth_receiver;
 extern lv_image_dsc_t icon_sbm_bluetooth_receiver;
 extern lv_image_dsc_t icon_sbw_music;
+extern lv_image_dsc_t icon_menu_server;
 
 #endif // ICONS_H
