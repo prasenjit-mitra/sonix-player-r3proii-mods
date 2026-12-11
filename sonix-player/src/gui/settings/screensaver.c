@@ -31,6 +31,7 @@ static lv_obj_t *saver;		 // the whole thing, full screen on the top layer
 static lv_obj_t *cover_img;	 // the artwork, filling what is above the strip
 static lv_obj_t *cover_placeholder; // the note, for a track that has none
 static lv_obj_t *info_strip; // the blurred block along the bottom
+static lv_obj_t *chevron;	 // the swipe-up sign
 static lv_obj_t *cover_box;	 // the artwork's frame, everything above the strip
 static lv_obj_t *title_label;
 static lv_obj_t *artist_label;
@@ -274,6 +275,30 @@ static void promote_next(void) {
 }
 
 // Draws whatever is currently held. Nothing is decoded here.
+
+// Under the e-ink look the screen is a reader's sleep screen: the cover printed
+// on paper, and the title, artist and clock in ink on a plain paper strip
+// instead of the blurred one. Called after every redraw of the strip, and when
+// the saver goes up (the look can change while it is down).
+static void paint_ink(void) {
+	if (!saver) {
+		return;
+	}
+	bool ink = theme_eink_mode() != 0;
+	const theme_palette_t *p = theme();
+	lv_obj_set_style_bg_color(saver, ink ? p->screen_bg : lv_color_black(), 0);
+	lv_obj_set_style_bg_color(cover_box, ink ? p->screen_bg : lv_color_black(), 0);
+	lv_obj_set_style_text_color(title_label, ink ? p->text_primary : lv_color_white(), 0);
+	lv_obj_set_style_text_color(artist_label, ink ? p->text_secondary : lv_color_make(200, 200, 200), 0);
+	lv_obj_set_style_text_color(clock_label, ink ? p->text_primary : lv_color_white(), 0);
+	lv_obj_set_style_image_recolor(chevron, ink ? p->text_primary : lv_color_white(), 0);
+	if (ink) {
+		lv_obj_set_style_bg_image_src(info_strip, NULL, 0);
+		lv_obj_set_style_bg_color(info_strip, p->screen_bg, 0);
+		lv_obj_set_style_bg_opa(info_strip, LV_OPA_COVER, 0);
+	}
+}
+
 static void draw_from_folder(void) {
 	set_strip_height(DEFAULT_STRIP_H);
 
@@ -301,6 +326,7 @@ static void draw_from_folder(void) {
 		lv_obj_set_style_bg_color(info_strip, lv_color_black(), 0);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_60, 0);
 	}
+	paint_ink();
 }
 
 // The artwork is the player's own, already decoded for this track: borrowed
@@ -387,6 +413,7 @@ static void refresh_content(void) {
 		lv_obj_set_style_bg_color(info_strip, lv_color_black(), 0);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_60, 0);
 	}
+	paint_ink();
 
 	refresh_clock();
 }
@@ -683,7 +710,7 @@ void screensaver_init(gui_config_t *cfg) {
 	lv_obj_set_clickable(chevron_btn, false);
 	lv_obj_set_scrollable(chevron_btn, false);
 
-	lv_obj_t *chevron = lv_image_create(chevron_btn);
+	chevron = lv_image_create(chevron_btn);
 	lv_image_set_src(chevron, &icon_chevron_up);
 	lv_obj_set_style_image_recolor(chevron, lv_color_white(), 0);
 	lv_obj_set_style_image_recolor_opa(chevron, LV_OPA_COVER, 0);
