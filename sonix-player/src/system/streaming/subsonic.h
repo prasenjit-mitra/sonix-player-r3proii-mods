@@ -47,6 +47,7 @@ typedef struct {
 	bool hires;
 	bool streamable; // always true; kept for the page's sake (qobuz.h has it)
 	bool starred;
+	int rating; // the user's, in whole stars 0-5 (the Subsonic API has no halves)
 	int bit_depth;
 	int sample_rate; // Hz
 } subsonic_track_t;
@@ -87,7 +88,21 @@ const char *subsonic_server(void);		 // the address as saved, for the sign-in pa
 
 // Checks the server and the account (ping) and keeps them on success.
 bool subsonic_login(const char *server, const char *username, const char *password);
+// Signs out of the server in use and forgets it; with other servers saved,
+// the first of them is in use afterwards (subsonic_logged_in() says which).
 void subsonic_logout(void);
+
+// Every server signed in to is kept (a sign-in adds it, or updates it), and
+// one of them is in use: the lists, the stars and the downloads are its.
+#define SUBSONIC_ACCOUNTS_MAX 8
+typedef struct {
+	char label[SUBSONIC_NAME_MAX + 64]; // "user @ host"
+	char kind[32];						// as subsonic_server_kind(), "" unknown
+	bool active;						// the one in use
+} subsonic_account_t;
+int subsonic_accounts(subsonic_account_t *out, int max);
+// Uses saved account `index` from now on, without asking the server anything.
+bool subsonic_account_use(int index);
 // What the signed-in server says it is, in lower case ("navidrome", "gonic",
 // "airsonic-advanced"...), or "" when it does not say or nobody is signed in.
 void subsonic_server_kind(char *out, size_t size);
@@ -131,6 +146,19 @@ bool subsonic_star_album(const char *album_id, bool starred);
 // Any thread.
 bool subsonic_starred_known(const char *sid, bool *starred);
 void subsonic_note_starred(const char *sid, bool starred);
+
+// The user's rating of a track on the server, in whole stars: 1-5, 0 to take
+// it away (setRating). The known one comes from the lists and the ratings given
+// since, -1 when nothing is known. Any thread.
+bool subsonic_set_rating(const char *track_sid, int stars);
+int subsonic_rating_known(const char *sid);
+void subsonic_note_rating(const char *sid, int stars);
+
+// A track's lyrics from the server, as text for lyrics_from_text(): the timed
+// ones of OpenSubsonic's getLyricsBySongId (Navidrome) as LRC when there are
+// some, else the plain text of getLyrics by artist and title. NULL when the
+// server has none. Blocks on the network: not on the interface thread.
+char *subsonic_lyrics_text(const char *sid, const char *artist, const char *title);
 
 // The cache's number for a server id (see subsonic_track_t.id).
 long subsonic_cache_id(const char *sid);

@@ -90,6 +90,138 @@ static void make_display_name(void) {
 	snprintf(display_name, sizeof(display_name), "%s @ %s", user, host);
 }
 
+// ---------------------------------------------------------------------------
+// the saved accounts
+// ---------------------------------------------------------------------------
+//
+// Every server signed in to is kept, [subsonic] a<N>_server, _user, _secret
+// and _kind for N below "accounts"; the one in use is also server, user,
+// secret and kind, as it was before there was a list. Interface thread, and
+// the sign-in worker.
+
+typedef struct {
+	char server[sizeof(server)];
+	char user[sizeof(user)];
+	char secret[2 * sizeof(password) + 1];
+	char kind[sizeof(server_kind)];
+} account_t;
+
+static void account_key(char *out, size_t size, int i, const char *field) { snprintf(out, size, "a%d_%s", i, field); }
+
+static int accounts_read(account_t *out) {
+	int n = (int)config_get_int("subsonic", "accounts", 0);
+	n = n < 0 ? 0 : n > SUBSONIC_ACCOUNTS_MAX ? SUBSONIC_ACCOUNTS_MAX : n;
+	char key[32];
+	for (int i = 0; i < n; i++) {
+		account_key(key, sizeof(key), i, "server");
+		snprintf(out[i].server, sizeof(out[i].server), "%s", config_get("subsonic", key, ""));
+		account_key(key, sizeof(key), i, "user");
+		snprintf(out[i].user, sizeof(out[i].user), "%s", config_get("subsonic", key, ""));
+		account_key(key, sizeof(key), i, "secret");
+		snprintf(out[i].secret, sizeof(out[i].secret), "%s", config_get("subsonic", key, ""));
+		account_key(key, sizeof(key), i, "kind");
+		snprintf(out[i].kind, sizeof(out[i].kind), "%s", config_get("subsonic", key, ""));
+	}
+	return n;
+}
+
+static void accounts_write(const account_t *a, int n) {
+	int before = (int)config_get_int("subsonic", "accounts", 0);
+	char key[32];
+	for (int i = 0; i < SUBSONIC_ACCOUNTS_MAX && (i < n || i < before); i++) {
+		static const char *const FIELDS[] = {"server", "user", "secret", "kind"};
+		for (int f = 0; f < 4; f++) {
+			const char *value = "";
+			if (i < n) {
+				value = f == 0 ? a[i].server : f == 1 ? a[i].user : f == 2 ? a[i].secret : a[i].kind;
+			}
+			account_key(key, sizeof(key), i, FIELDS[f]);
+			config_set("subsonic", key, value);
+		}
+	}
+	config_set_int("subsonic", "accounts", n);
+	config_save();
+}
+
+static int accounts_find(const account_t *a, int n, const char *srv, const char *usr) {
+	for (int i = 0; i < n; i++) {
+		if (strcmp(a[i].server, srv) == 0 && strcmp(a[i].user, usr) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The account in use into the list: updated where it is, added at the end
+// otherwise (the oldest goes when the list is full).
+static void account_keep_current(void) {
+	if (!subsonic_logged_in()) {
+		return;
+	}
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	int at = accounts_find(list, n, server, user);
+	if (at < 0) {
+		if (n == SUBSONIC_ACCOUNTS_MAX) {
+			memmove(list, list + 1, (size_t)(n - 1) * sizeof(list[0]));
+			n--;
+		}
+		at = n++;
+	}
+	snprintf(list[at].server, sizeof(list[at].server), "%s", server);
+	snprintf(list[at].user, sizeof(list[at].user), "%s", user);
+	scramble(password, list[at].secret, sizeof(list[at].secret));
+	pthread_mutex_lock(&kind_lock);
+	snprintf(list[at].kind, sizeof(list[at].kind), "%s", server_kind);
+	pthread_mutex_unlock(&kind_lock);
+	accounts_write(list, n);
+}
+
+static void known_clear(void);
+
+// Makes `a` the account in use, without asking the server anything.
+static void account_load(const account_t *a) {
+	snprintf(server, sizeof(server), "%s", a->server);
+	snprintf(user, sizeof(user), "%s", a->user);
+	unscramble(a->secret, password, sizeof(password));
+	pthread_mutex_lock(&kind_lock);
+	snprintf(server_kind, sizeof(server_kind), "%s", a->kind);
+	pthread_mutex_unlock(&kind_lock);
+	config_set("subsonic", "server", server);
+	config_set("subsonic", "user", user);
+	config_set("subsonic", "secret", a->secret);
+	config_set("subsonic", "kind", a->kind);
+	config_save();
+	make_display_name();
+	known_clear(); // another server's ids
+}
+
+int subsonic_accounts(subsonic_account_t *out, int max) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	int got = 0;
+	for (int i = 0; i < n && got < max; i++) {
+		const char *host = strstr(list[i].server, "://");
+		host = host ? host + 3 : list[i].server;
+		snprintf(out[got].label, sizeof(out[got].label), "%s @ %s", list[i].user, host);
+		snprintf(out[got].kind, sizeof(out[got].kind), "%s", list[i].kind);
+		out[got].active = subsonic_logged_in() && strcmp(list[i].server, server) == 0 && strcmp(list[i].user, user) == 0;
+		got++;
+	}
+	return got;
+}
+
+bool subsonic_account_use(int index) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	if (index < 0 || index >= n) {
+		return false;
+	}
+	account_load(&list[index]);
+	printf("subsonic: switched to %s\n", server);
+	return subsonic_logged_in();
+}
+
 void subsonic_init(void) {
 	snprintf(server, sizeof(server), "%s", config_get("subsonic", "server", ""));
 	snprintf(user, sizeof(user), "%s", config_get("subsonic", "user", ""));
@@ -101,6 +233,7 @@ void subsonic_init(void) {
 	if (subsonic_logged_in()) {
 		make_display_name();
 		snprintf(server_kind, sizeof(server_kind), "%s", config_get("subsonic", "kind", ""));
+		account_keep_current(); // a build before the list kept just this one
 	}
 	printf("subsonic: %s\n", subsonic_logged_in() ? "saved account" : "no account");
 }
@@ -137,10 +270,34 @@ static void set_kind(const char *kind) {
 		config_set("subsonic", "kind", kind);
 		config_save();
 		printf("subsonic: the server is %s\n", kind[0] ? kind : "not saying what it is");
+		// And in the list, where the account is there already (a sign-in adds
+		// it, kind and all, once the ping has answered).
+		account_t list[SUBSONIC_ACCOUNTS_MAX];
+		int n = accounts_read(list);
+		int at = accounts_find(list, n, server, user);
+		if (at >= 0) {
+			snprintf(list[at].kind, sizeof(list[at].kind), "%s", kind);
+			accounts_write(list, n);
+		}
 	}
 }
 
 void subsonic_logout(void) {
+	// Off the list; with another server left on it, that one is used now.
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	int at = accounts_find(list, n, server, user);
+	if (at >= 0) {
+		memmove(list + at, list + at + 1, (size_t)(n - at - 1) * sizeof(list[0]));
+		n--;
+		accounts_write(list, n);
+	}
+	if (n > 0) {
+		account_load(&list[0]);
+		printf("subsonic: signed out; now %s\n", server);
+		return;
+	}
+	known_clear();
 	password[0] = '\0';
 	display_name[0] = '\0';
 	set_kind("");
@@ -299,6 +456,8 @@ static void read_track(const json_doc_t *doc, int obj, subsonic_track_t *t) {
 	t->streamable = t->sid[0] != '\0';
 	t->starred = json_get(doc, obj, "starred") >= 0;
 	subsonic_note_starred(t->sid, t->starred);
+	t->rating = (int)json_obj_long(doc, obj, "userRating", 0);
+	subsonic_note_rating(t->sid, t->rating);
 	if (!t->title[0]) {
 		snprintf(t->title, sizeof(t->title), "%s", t->sid);
 	}
@@ -421,6 +580,8 @@ bool subsonic_login(const char *address, const char *username, const char *pass)
 	config_set("subsonic", "secret", secret);
 	config_save();
 	make_display_name();
+	known_clear(); // perhaps another server's ids
+	account_keep_current();
 	printf("subsonic: signed in to %s\n", server);
 	return true;
 }
@@ -656,37 +817,58 @@ bool subsonic_star_track(const char *track_sid, bool starred) {
 	return ok;
 }
 
-// What is known of the tracks' stars: every track a list brought back, and
-// every star given since. An open-addressed table by the track's hash -- a
-// few hundred tracks is a long session -- where a full neighbourhood simply
-// overwrites its first slot.
+// What is known of the tracks' stars and ratings: every track a list brought
+// back, and every star or rating given since. An open-addressed table by the
+// track's hash -- a few hundred tracks is a long session -- where a full
+// neighbourhood simply overwrites its first slot.
 #define STARRED_SLOTS 512
 #define STARRED_PROBE 8
 static struct {
 	char sid[SUBSONIC_ID_MAX];
-	bool starred;
+	bool starred, starred_set;
+	int rating; // whole stars, 0-5; -1 not known
 } starred_known[STARRED_SLOTS];
 static pthread_mutex_t starred_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// The slot for `sid`, found or taken (call with the lock held).
+static int known_slot(const char *sid, bool take) {
+	unsigned base = (unsigned)subsonic_cache_id(sid) % STARRED_SLOTS;
+	for (int i = 0; i < STARRED_PROBE; i++) {
+		unsigned at = (base + i) % STARRED_SLOTS;
+		if (strcmp(starred_known[at].sid, sid) == 0) {
+			return (int)at;
+		}
+	}
+	if (!take) {
+		return -1;
+	}
+	for (int i = 0; i < STARRED_PROBE; i++) {
+		unsigned at = (base + i) % STARRED_SLOTS;
+		if (!starred_known[at].sid[0]) {
+			base = at;
+			break;
+		}
+	}
+	snprintf(starred_known[base].sid, sizeof(starred_known[base].sid), "%s", sid);
+	starred_known[base].starred_set = false;
+	starred_known[base].rating = -1;
+	return (int)base;
+}
+
+static void known_clear(void) {
+	pthread_mutex_lock(&starred_lock);
+	memset(starred_known, 0, sizeof(starred_known));
+	pthread_mutex_unlock(&starred_lock);
+}
 
 void subsonic_note_starred(const char *sid, bool starred) {
 	if (!sid || !sid[0]) {
 		return;
 	}
-	unsigned base = (unsigned)subsonic_cache_id(sid) % STARRED_SLOTS;
 	pthread_mutex_lock(&starred_lock);
-	int slot = -1;
-	for (int i = 0; i < STARRED_PROBE; i++) {
-		unsigned at = (base + i) % STARRED_SLOTS;
-		if (strcmp(starred_known[at].sid, sid) == 0 || !starred_known[at].sid[0]) {
-			slot = (int)at;
-			break;
-		}
-	}
-	if (slot < 0) {
-		slot = (int)base;
-	}
-	snprintf(starred_known[slot].sid, sizeof(starred_known[slot].sid), "%s", sid);
+	int slot = known_slot(sid, true);
 	starred_known[slot].starred = starred;
+	starred_known[slot].starred_set = true;
 	pthread_mutex_unlock(&starred_lock);
 }
 
@@ -694,20 +876,49 @@ bool subsonic_starred_known(const char *sid, bool *starred) {
 	if (!sid || !sid[0]) {
 		return false;
 	}
-	unsigned base = (unsigned)subsonic_cache_id(sid) % STARRED_SLOTS;
-	bool found = false;
 	pthread_mutex_lock(&starred_lock);
-	for (int i = 0; i < STARRED_PROBE && !found; i++) {
-		unsigned at = (base + i) % STARRED_SLOTS;
-		if (strcmp(starred_known[at].sid, sid) == 0) {
-			found = true;
-			if (starred) {
-				*starred = starred_known[at].starred;
-			}
-		}
+	int slot = known_slot(sid, false);
+	bool found = slot >= 0 && starred_known[slot].starred_set;
+	if (found && starred) {
+		*starred = starred_known[slot].starred;
 	}
 	pthread_mutex_unlock(&starred_lock);
 	return found;
+}
+
+void subsonic_note_rating(const char *sid, int stars) {
+	if (!sid || !sid[0] || stars < 0 || stars > 5) {
+		return;
+	}
+	pthread_mutex_lock(&starred_lock);
+	starred_known[known_slot(sid, true)].rating = stars;
+	pthread_mutex_unlock(&starred_lock);
+}
+
+int subsonic_rating_known(const char *sid) {
+	if (!sid || !sid[0]) {
+		return -1;
+	}
+	pthread_mutex_lock(&starred_lock);
+	int slot = known_slot(sid, false);
+	int stars = slot >= 0 ? starred_known[slot].rating : -1;
+	pthread_mutex_unlock(&starred_lock);
+	return stars;
+}
+
+bool subsonic_set_rating(const char *track_sid, int stars) {
+	if (stars < 0 || stars > 5) {
+		return false;
+	}
+	char id_enc[3 * SUBSONIC_ID_MAX];
+	char params[3 * SUBSONIC_ID_MAX + 24];
+	http_url_encode(track_sid ? track_sid : "", id_enc, sizeof(id_enc));
+	snprintf(params, sizeof(params), "id=%s&rating=%d", id_enc, stars); // 0 takes it away
+	bool ok = simple_call("setRating", params);
+	if (ok) {
+		subsonic_note_rating(track_sid, stars);
+	}
+	return ok;
 }
 
 bool subsonic_star_album(const char *album_id, bool starred) {
@@ -716,4 +927,114 @@ bool subsonic_star_album(const char *album_id, bool starred) {
 	http_url_encode(album_id ? album_id : "", id_enc, sizeof(id_enc));
 	snprintf(params, sizeof(params), "albumId=%s", id_enc);
 	return simple_call(starred ? "star" : "unstar", params);
+}
+
+// ---------------------------------------------------------------------------
+// lyrics
+// ---------------------------------------------------------------------------
+
+#define LYRICS_TEXT_MAX (64 * 1024)
+
+// Appends to a growing text; false when it is full.
+static bool text_add(char *text, size_t *len, const char *fmt, ...) {
+	if (*len >= LYRICS_TEXT_MAX - 1) {
+		return false;
+	}
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(text + *len, LYRICS_TEXT_MAX - *len, fmt, ap);
+	va_end(ap);
+	if (n < 0 || (size_t)n >= LYRICS_TEXT_MAX - *len) {
+		text[*len] = '\0';
+		return false;
+	}
+	*len += (size_t)n;
+	return true;
+}
+
+// OpenSubsonic's getLyricsBySongId (Navidrome has it): the timed set when
+// there is one, else the first; as LRC, "[mm:ss.mmm]line" per line.
+static char *lyrics_by_id(const char *sid) {
+	char id_enc[3 * SUBSONIC_ID_MAX];
+	char params[3 * SUBSONIC_ID_MAX + 8];
+	http_url_encode(sid, id_enc, sizeof(id_enc));
+	snprintf(params, sizeof(params), "id=%s", id_enc);
+	char *body;
+	json_doc_t doc;
+	int resp = api_call("getLyricsBySongId", params, &body, &doc);
+	if (resp < 0) {
+		return NULL;
+	}
+	int sets = json_path(&doc, resp, "lyricsList.structuredLyrics");
+	int n = sets >= 0 ? json_len(&doc, sets) : 0;
+	int chosen = -1;
+	for (int i = 0; i < n && chosen < 0; i++) {
+		if (json_obj_bool(&doc, json_at(&doc, sets, i), "synced", false)) {
+			chosen = json_at(&doc, sets, i);
+		}
+	}
+	if (chosen < 0 && n > 0) {
+		chosen = json_at(&doc, sets, 0);
+	}
+	char *text = NULL;
+	if (chosen >= 0) {
+		bool synced = json_obj_bool(&doc, chosen, "synced", false);
+		long offset = json_obj_long(&doc, chosen, "offset", 0);
+		int lines = json_get(&doc, chosen, "line");
+		int count = lines >= 0 ? json_len(&doc, lines) : 0;
+		text = count > 0 ? malloc(LYRICS_TEXT_MAX) : NULL;
+		size_t len = 0;
+		char value[1024];
+		for (int i = 0; text && i < count; i++) {
+			int line = json_at(&doc, lines, i);
+			value[0] = '\0';
+			json_obj_str(&doc, line, "value", value, sizeof(value));
+			long start = json_obj_long(&doc, line, "start", -1);
+			if (synced && start >= 0) {
+				long ms = start + offset < 0 ? 0 : start + offset;
+				if (!text_add(text, &len, "[%02ld:%02ld.%03ld]%s\n", ms / 60000, (ms / 1000) % 60, ms % 1000, value)) {
+					break;
+				}
+			} else if (!text_add(text, &len, "%s\n", value)) {
+				break;
+			}
+		}
+		if (text && len == 0) {
+			free(text);
+			text = NULL;
+		}
+	}
+	api_done(body, &doc);
+	return text;
+}
+
+// The classic getLyrics, by artist and title: plain text, untimed.
+static char *lyrics_by_name(const char *artist, const char *title) {
+	if (!title || !title[0]) {
+		return NULL;
+	}
+	char artist_enc[3 * SUBSONIC_NAME_MAX], title_enc[3 * SUBSONIC_TITLE_MAX];
+	char params[sizeof(artist_enc) + sizeof(title_enc) + 24];
+	http_url_encode(artist ? artist : "", artist_enc, sizeof(artist_enc));
+	http_url_encode(title, title_enc, sizeof(title_enc));
+	snprintf(params, sizeof(params), "artist=%s&title=%s", artist_enc, title_enc);
+	char *body;
+	json_doc_t doc;
+	int resp = api_call("getLyrics", params, &body, &doc);
+	if (resp < 0) {
+		return NULL;
+	}
+	char *text = malloc(LYRICS_TEXT_MAX);
+	int lyrics = json_get(&doc, resp, "lyrics");
+	if (text && (lyrics < 0 || !json_obj_str(&doc, lyrics, "value", text, LYRICS_TEXT_MAX) || !text[0])) {
+		free(text);
+		text = NULL;
+	}
+	api_done(body, &doc);
+	return text;
+}
+
+char *subsonic_lyrics_text(const char *sid, const char *artist, const char *title) {
+	char *text = sid && sid[0] ? lyrics_by_id(sid) : NULL;
+	return text ? text : lyrics_by_name(artist, title);
 }

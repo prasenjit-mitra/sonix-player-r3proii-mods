@@ -23,6 +23,9 @@ static lv_obj_t *fills[5]; // the gold part of each star: no width, half or all 
 static char track[1024];
 static int value;		   // half stars, 0..LIBRARY_RATING_MAX, as painted
 static int saved;		   // as kept in the index
+// A track kept somewhere else (a Subsonic server): whole stars only, given to
+// `remote_save` instead of the index. NULL for a file in the library.
+static void (*remote_save)(const char *key, int halves);
 
 static void paint(int v) {
 	value = v;
@@ -52,7 +55,7 @@ static int value_at(void) {
 	}
 	int cell = x / (STAR_CELL + STAR_GAP);
 	int in = x - cell * (STAR_CELL + STAR_GAP);
-	int v = cell * 2 + (in < STAR_CELL / 2 ? 1 : 2);
+	int v = cell * 2 + (in < STAR_CELL / 2 && !remote_save ? 1 : 2);
 	return v > LIBRARY_RATING_MAX ? LIBRARY_RATING_MAX : v;
 }
 
@@ -78,7 +81,10 @@ static void row_cb(lv_event_t *e) {
 		if (!slid && v == saved) {
 			v = 0;
 		}
-		if (library_set_track_rating(track, v)) {
+		if (remote_save) {
+			saved = v; // shown at once; the server's answer can take it back
+			remote_save(track, v);
+		} else if (library_set_track_rating(track, v)) {
 			saved = v;
 		}
 		paint(saved);
@@ -138,10 +144,12 @@ void ratingstrip_set_track(const char *path) {
 	}
 	if (!path || !path[0]) {
 		track[0] = '\0';
+		remote_save = NULL;
 		lv_obj_set_hidden(row, true);
 		return;
 	}
-	if (strcmp(path, track) != 0 || lv_obj_is_hidden(row)) {
+	if (remote_save || strcmp(path, track) != 0 || lv_obj_is_hidden(row)) {
+		remote_save = NULL;
 		snprintf(track, sizeof(track), "%s", path);
 		saved = library_track_rating(track);
 		if (saved < 0) {
@@ -152,8 +160,25 @@ void ratingstrip_set_track(const char *path) {
 	lv_obj_set_hidden(row, false);
 }
 
+void ratingstrip_set_remote(const char *key, int halves, void (*save)(const char *key, int halves)) {
+	if (!row) {
+		return;
+	}
+	if (!key || !key[0] || !save) {
+		ratingstrip_set_track(NULL);
+		return;
+	}
+	snprintf(track, sizeof(track), "%s", key);
+	remote_save = save;
+	saved = halves < 0 ? 0 : halves > LIBRARY_RATING_MAX ? LIBRARY_RATING_MAX : halves;
+	if (!lv_obj_has_state(row, LV_STATE_PRESSED)) { // never under a finger mid-slide
+		paint(saved);
+	}
+	lv_obj_set_hidden(row, false);
+}
+
 void ratingstrip_changed(const char *path) {
-	if (row && track[0] && path && strcmp(path, track) == 0) {
+	if (row && track[0] && !remote_save && path && strcmp(path, track) == 0) {
 		saved = library_track_rating(track);
 		if (saved < 0) {
 			saved = 0;

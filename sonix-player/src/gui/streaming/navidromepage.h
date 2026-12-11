@@ -27,6 +27,9 @@ bool navidromepage_open_album(const char *album_id, const char *title);
 // called on that thread.
 void navidromepage_star_track(const char *sid, bool add, void (*done)(bool ok, const char *error, void *user),
 							  void *user);
+// Rates a track on the server in whole stars (0 takes it away), on a thread
+// of its own; `done` is called on that thread.
+void navidromepage_rate_track(const char *sid, int stars, void (*done)(bool ok, const char *error, void *user), void *user);
 
 // The list page, for callers that need to know where back leads.
 extern lv_obj_t *navidrome_list_screen;

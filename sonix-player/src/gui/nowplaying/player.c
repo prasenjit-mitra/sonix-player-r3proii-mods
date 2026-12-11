@@ -861,13 +861,57 @@ static void compose_format_line(void) {
 	}
 }
 
+static bool current_navidrome_sid(char *out, size_t size);
+static void update_queue_position(void);
+
+// A Subsonic track's rating, given on the strip: kept on the server, in whole
+// stars. Shown at once; a refusal puts the old one back and says why.
+static char rate_sid[SUBSONIC_ID_MAX];
+static int rate_before; // whole stars, before the change
+static char rate_error[192];
+
+static void rate_refused_async(void *user) {
+	(void)user;
+	subsonic_note_rating(rate_sid, rate_before);
+	char sid[SUBSONIC_ID_MAX];
+	if (current_navidrome_sid(sid, sizeof(sid)) && strcmp(sid, rate_sid) == 0) {
+		update_queue_position(); // reads the rating back, now the old one
+	}
+	gui_notify_popup(rate_error);
+}
+
+static void rate_done(bool ok, const char *error, void *user) {
+	(void)user;
+	if (!ok) {
+		snprintf(rate_error, sizeof(rate_error), "%s", error && error[0] ? error : tr("navidrome_change_refused"));
+		gui_post(rate_refused_async, NULL);
+	}
+}
+
+static void rate_on_server(const char *sid, int halves) {
+	int before = subsonic_rating_known(sid);
+	snprintf(rate_sid, sizeof(rate_sid), "%s", sid);
+	rate_before = before < 0 ? 0 : before;
+	subsonic_note_rating(sid, halves / 2);
+	navidromepage_rate_track(sid, halves / 2, rate_done, NULL);
+}
+
 static void update_queue_position(void) {
 	update_queue_position_raw();
-	// The stars stand for the file playing, when it is one from the card: the
-	// ratings are kept in the library's index, which knows nothing else.
+	// The stars stand for the track playing: a file from the card, rated in the
+	// library's index in half stars, or a Subsonic track, rated on its server
+	// in whole ones.
 	device_state_t state;
 	device_state_get(&state);
-	ratingstrip_set_track(playing_local_file(&state) ? state.current_file : NULL);
+	char sid[SUBSONIC_ID_MAX];
+	if (playing_local_file(&state)) {
+		ratingstrip_set_track(state.current_file);
+	} else if (current_navidrome_sid(sid, sizeof(sid))) {
+		int stars = subsonic_rating_known(sid);
+		ratingstrip_set_remote(sid, (stars < 0 ? 0 : stars) * 2, rate_on_server);
+	} else {
+		ratingstrip_set_track(NULL);
+	}
 	compose_format_line();
 }
 
@@ -1300,6 +1344,10 @@ static bool playing_local_file(const device_state_t *state) {
 		   !dlna_owns_playback();
 }
 
+// What can have words on the lyrics page: a file from the card, or a track of
+// the Subsonic server (its words come from the server first, see lyrics_worker).
+static bool playing_lyrics_track(const device_state_t *state) { return playing_local_file(state) || (!state->live && state->current_file[0] && subsoniccache_owns(state->current_file)); }
+
 // Puts the progress slider over the waveform, or back where it belongs.
 //
 // The slider is the only thing on the page that knows how to turn a finger into
@@ -1563,6 +1611,8 @@ typedef struct {
 	unsigned generation;
 	char path[1024];
 	char title[256];
+	char artist[256];
+	char sid[SUBSONIC_ID_MAX]; // a Subsonic track's id: the server is asked first
 	lyrics_t lyrics;
 	bool found;
 } lyrics_job_t;
@@ -1585,7 +1635,16 @@ static void lyrics_arrived(void *user) {
 
 static void *lyrics_worker(void *arg) {
 	lyrics_job_t *job = arg;
-	job->found = lyrics_load(job->path, job->title, &job->lyrics);
+	job->found = false;
+	if (job->sid[0]) {
+		char *text = subsonic_lyrics_text(job->sid, job->artist, job->title);
+		job->found = text && lyrics_from_text(text, &job->lyrics);
+	}
+	// Then what the file has: a .lrc beside it (one downloaded from LRCLIB lands
+	// there for a Subsonic track too), or the words in its tags.
+	if (!job->found) {
+		job->found = lyrics_load(job->path, job->title, &job->lyrics);
+	}
 	if (!gui_post(lyrics_arrived, job)) {
 		lyrics_free(&job->lyrics);
 		free(job);
@@ -1597,7 +1656,7 @@ static void *lyrics_worker(void *arg) {
 static bool lyrics_available(void) {
 	device_state_t state;
 	device_state_get(&state);
-	return playing_local_file(&state);
+	return playing_lyrics_track(&state);
 }
 
 // The page is up, or on its way in or out under a finger.
@@ -1622,7 +1681,7 @@ static uint32_t sheet_opened_at; // lv_tick of the last player_sheet_open()
 #define LYRICS_PICK_MS 2500		 // a new song this soon after the player opened was picked
 
 static void lyrics_request(const device_state_t *state) {
-	if (!state->current_file[0] || !playing_local_file(state)) {
+	if (!state->current_file[0] || !playing_lyrics_track(state)) {
 		return;
 	}
 	if (strcmp(state->current_file, lyrics_path) == 0) {
@@ -1648,6 +1707,10 @@ static void lyrics_request(const device_state_t *state) {
 	job->generation = lyrics_generation;
 	snprintf(job->path, sizeof(job->path), "%s", state->current_file);
 	snprintf(job->title, sizeof(job->title), "%s", state->metadata.title);
+	snprintf(job->artist, sizeof(job->artist), "%s", state->metadata.artist);
+	if (!subsoniccache_track_sid(state->current_file, job->sid, sizeof(job->sid))) {
+		job->sid[0] = '\0';
+	}
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_worker, job) == 0) {
 		pthread_detach(thread);
@@ -2086,7 +2149,7 @@ static void lyrics_commit(bool on) {
 	lyrics_wanted = on;
 	device_state_t state;
 	device_state_get(&state);
-	lyrics_allowed = on && playing_local_file(&state);
+	lyrics_allowed = on && playing_lyrics_track(&state);
 	lyrics_now = lyrics_allowed && lyrics_has_words();
 	if (lyrics_now) {
 		lyrics_slide_to(LYRICS_FULL);
@@ -2249,7 +2312,7 @@ static void lyrics_enable_wifi_cb(void *user) {
 	(void)user;
 	device_state_t state;
 	device_state_get(&state);
-	if (!state.current_file[0] || !playing_local_file(&state)) {
+	if (!state.current_file[0] || !playing_lyrics_track(&state)) {
 		return;
 	}
 	snprintf(lyrics_wifi_path, sizeof(lyrics_wifi_path), "%s", state.current_file);
@@ -2297,7 +2360,7 @@ static void lyrics_search_run(void) {
 	}
 	device_state_t state;
 	device_state_get(&state);
-	if (!state.current_file[0] || !playing_local_file(&state)) {
+	if (!state.current_file[0] || !playing_lyrics_track(&state)) {
 		return;
 	}
 
@@ -3141,7 +3204,7 @@ static void update_layout(const device_state_t *state) {
 	// Studio only wants a picture and a name, and takes whatever is playing:
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
-	bool lyrics = lyrics_wanted && local;
+	bool lyrics = lyrics_wanted && playing_lyrics_track(state);
 	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
