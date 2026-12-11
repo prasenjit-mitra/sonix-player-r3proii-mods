@@ -3,6 +3,20 @@
 Base: **Sonix Player v1.3.4** by Tartarus6 ([upstream](https://github.com/Tartarus6/sonix-player)),
 HiBy R3 Pro II only. Everything below is added on top of it.
 
+## Unreleased (1.3.4-r3proii.2)
+
+- **Cover Flow:** the long-press menu opens under the track. When there isn't room, the track
+  card glides up just far enough and settles back when the menu closes. The menu never covers
+  the status bar or the A–Z slider.
+- **Player:** the back arrow sits on a soft dark halo over album art, so it stays visible on
+  white covers.
+- **E-ink:** the lock screen follows the look: the cover on paper, and the title, artist and
+  clock in ink on a plain paper strip.
+- **Subsonic servers:** the tile, menu entry and page are named after your server (Navidrome,
+  Gonic, Airsonic, Ampache, LMS and others), and say "Subsonic" until it's known. Navidrome's
+  disc icon shows only for Navidrome; other servers get a neutral server icon. The Navidrome
+  icon is no longer washed out in Greyscale e-ink.
+
 ## 1.3.4-r3proii.1
 
 ### Home screen
