@@ -12,12 +12,11 @@ HiBy R3 Pro II only. Everything below is added on top of it.
   white covers.
 - **E-ink:** the lock screen follows the look: the cover on paper, and the title, artist and
   clock in ink on a plain paper strip.
-- **Subsonic servers:** the tile, menu entry and page are named after your server (Navidrome,
-  Gonic, Airsonic, Ampache, LMS and others), and say "Subsonic" until it's known. Navidrome's
-  disc icon shows only for Navidrome; other servers get a neutral server icon. The Navidrome
-  icon is no longer washed out in Greyscale e-ink.
-- **Several Subsonic servers:** every server you sign in to is saved. Pick the one in use from
-  Server settings > Servers, or add another; signing out of one moves to the next.
+- **Subsonic servers:** the Subsonic tile opens your saved servers, each with its logo and a ⋮
+  menu (Server settings, Remove server); tap one to browse it. **Add new server** asks which
+  product first: Navidrome, Jellyfin, Emby, Plex, Nextcloud Music or another Subsonic server,
+  with a hint for each (Jellyfin and Emby need a Subsonic plugin, Plex the Plexsonic bridge).
+  Each server has its own audio quality and a switch for sending plays to it.
 - **Ratings for Subsonic tracks:** the stars on the player work for server tracks too, in whole
   stars (the Subsonic standard has no halves), saved on your server.
 - **Lyrics for Subsonic tracks:** taken from the server when it has them (Navidrome sends timed
