@@ -5,8 +5,8 @@
 
 #include "lvgl/lvgl.h"
 
-// The e-ink look (Settings > Appearance > E-ink display, asked for by the user
-// on 2026-12-09), in the two kinds e-book readers come in:
+// The e-ink look (Settings > Appearance > E-ink display), in the two kinds
+// e-book readers come in:
 //
 //   EINK_GREY    a Kindle or a Kobo Clara: sixteen greys between ink and
 //                paper, and what lies between two of them -- photographs,

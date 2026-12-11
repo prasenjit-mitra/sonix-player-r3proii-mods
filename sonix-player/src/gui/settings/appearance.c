@@ -30,8 +30,8 @@ static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
 static lv_obj_t *eink_pill[EINK_MODE_COUNT]; // off / greyscale / colour (ours)
-// What the e-ink look sets aside while it is on, greyed out then (the user,
-// 2026-12-09: "clicking it changes nothing"): the theme and the tint always,
+// What the e-ink look sets aside while it is on, greyed out then since
+// changing it would change nothing on screen: the theme and the tint always,
 // the accent on the greyscale panel, where it is ink like the rest.
 static lv_obj_t *theme_card;
 static lv_obj_t *accent_card_obj;
@@ -358,8 +358,8 @@ void appearance_init(gui_config_t *cfg) {
 	btn_dark = make_choice(row, "appearance_dark", true);
 	btn_light = make_choice(row, "appearance_light", false);
 
-	// Straight after the theme, being a kind of one (asked for by the user on
-	// 2026-12-09): the screen as a Kindle's, or as a colour Kobo's.
+	// Straight after the theme, being a kind of one: the screen as a Kindle's,
+	// or as a colour Kobo's.
 	lv_obj_t *eink_pills;
 	settingsrow_pills(container, "appearance_eink", &eink_pills);
 	eink_pill[EINK_OFF] = settingsrow_pill(eink_pills, "appearance_eink_off", EINK_OFF, eink_cb);

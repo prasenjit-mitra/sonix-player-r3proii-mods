@@ -1597,7 +1597,7 @@ static void lyrics_fill(void) {
 		free(visual);
 		lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(line, lv_pct(100));
-		// Apple Music's look (asked for by the user on 2026-12-09): big bold
+		// In the manner of Apple Music: big bold
 		// words against the left edge, the sung line lit and the rest dim.
 		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_LEFT, 0);
 		lv_obj_set_style_text_font(line, &font_ui_30_bold, 0);

@@ -1167,7 +1167,7 @@ typedef struct {
 	// non-recursive lock.
 	lv_obj_t *duration[CF_BACK_ROWS];
 	// And its stars (a gold one and the number), on rated tracks only, the
-	// same as in the library lists. Asked for by the user on 2026-12-09.
+	// same as in the library lists.
 	lv_obj_t *rating[CF_BACK_ROWS];
 	char *path[CF_BACK_ROWS];
 } track_fill_t;
@@ -1238,7 +1238,6 @@ static void back_rows_forget(void) {
 
 // The long-press menu on a row: the same actions as a track's menu in the
 // library lists (medialist.c), minus "Show album" -- the card is the album.
-// Asked for by the user on 2026-12-09.
 static int menu_row = -1;
 
 static const char *menu_track(void) {

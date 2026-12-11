@@ -53,8 +53,8 @@ static void close_card(void) {
 	}
 }
 
-// Kept at once, and the card stays up: Done closes it (the user, 2026-12-09:
-// it used to close by itself the moment a star was given).
+// Kept at once, and the card stays up, so a rating can be corrected: Done
+// closes it.
 static void save(int value) {
 	if (!library_set_track_rating(card_path, value)) {
 		return;

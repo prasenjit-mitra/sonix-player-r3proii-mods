@@ -8,7 +8,6 @@
 // Five small stars on the player, under the seek bar, for the track playing:
 // a tap or a slide across them rates it in half stars, the same scale and the
 // same index as the rating card (ratingcard.h, library_set_track_rating).
-// Asked for by the user on 2026-12-09.
 //
 // One strip exists. Interface thread only.
 

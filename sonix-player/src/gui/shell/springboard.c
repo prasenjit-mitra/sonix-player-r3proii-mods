@@ -255,8 +255,8 @@ static struct {
 static void sb_panel_paint(lv_obj_t *obj, lv_opa_t opa) {
 	if (theme_eink_mode()) {
 		// A solid card in the theme's own card colour, as the Music tiles and
-		// the list rows are on the paper: no border (the user, 2026-12-09, after
-		// first an ink outline and then a grey one).
+		// the list rows are on the paper: no border, which on paper reads as a
+		// hard line.
 		lv_obj_set_style_bg_color(obj, theme()->surface, 0);
 		lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
 	} else {
@@ -1881,9 +1881,8 @@ static void widget_build(lv_obj_t *page) {
 	lv_obj_set_style_text_opa(w_artist, 200, 0);
 	lv_obj_set_style_text_align(w_artist, LV_TEXT_ALIGN_LEFT, 0);
 	// One line that scrolls when the name is longer than the box, after a
-	// pause to read its start, like the player's title (scrolltext.h). It used
-	// to wrap, and a long artist name ran on down over the buttons; the user
-	// asked for it to scroll (2026-12-09).
+	// pause to read its start, like the player's title (scrolltext.h): wrapped,
+	// a long artist name would run on down over the buttons.
 	lv_obj_set_size(w_artist, tw, lv_font_get_line_height(&font_ui_20));
 	lv_obj_set_pos(w_artist, tx, 22 + 72);
 	lv_obj_set_clickable(w_artist, false);

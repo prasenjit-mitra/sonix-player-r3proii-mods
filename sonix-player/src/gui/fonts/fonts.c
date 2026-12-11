@@ -77,7 +77,7 @@ static script_face_t scripts[] = {
 	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), ARABIC_RAISE, NULL, NULL, false},
 	{"Hebrew", FACE_FILES("hebrew"), FACE_FILES("hebrew-bold"), 0, NULL, NULL, false},
 	// Noto Sans Devanagari (OFL), for Hindi, Marathi and Nepali -- in
-	// downloaded lyrics above all (the user, 2026-12-09). Ours; see indic.h for
+	// downloaded lyrics above all. See indic.h for
 	// the reordering it needs to be drawn right without text shaping.
 	{"Devanagari", FACE_FILES("devanagari"), FACE_FILES("devanagari-bold"), 0, NULL, NULL, false},
 };

@@ -244,8 +244,8 @@ static rgb_t FILL = {1, 219, 17};
 static rgb_t BOLT = {255, 204, 0};
 static rgb_t TEXT = {255, 255, 255};
 
-// The e-ink look (eink.h, Appearance > E-ink display) reaches this screen too
-// (the user, 2026-12-09): the page is paper and the battery is drawn in ink, as
+// The e-ink look (eink.h, Appearance > E-ink display) reaches this screen too:
+// the page is paper and the battery is drawn in ink, as
 // a reader shows its own charging screen, and the finished page then goes
 // through the same filter as the interface -- greys or muted colour, grain.
 static eink_mode_t eink_kind = EINK_OFF;

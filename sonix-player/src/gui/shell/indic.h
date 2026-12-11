@@ -10,8 +10,7 @@
 // Conjuncts still show their virama (क्ष as क्‌ष): drawing those as one shape
 // needs the font's own substitutions, which LVGL cannot apply.
 //
-// Added for downloaded lyrics in Hindi (the user, 2026-12-09), with the Noto
-// Sans Devanagari face (fonts.c).
+// For lyrics in Hindi, with the Noto Sans Devanagari face (fonts.c).
 
 // `text` reordered as a new string the caller frees, or NULL when there is
 // nothing to move (no Devanagari short i in it) or no memory.

@@ -28,8 +28,7 @@
 #include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
 // Ink and paper: a dark grey, not black, and a light grey, not white -- the
-// contrast a reader's panel actually has. The ink was 36 first; the user found
-// that black "too dark" and asked for it toned down (2026-12-09).
+// contrast a reader's panel actually has. A darker ink reads as harsh black.
 #define INK 66
 #define PAPER 218
 // The paper's grain: this many pixels in a thousand sit one step lighter, and
@@ -41,9 +40,9 @@
 // without dots. A theme colour a few units off a level (RGB565 cannot hold
 // every grey) must not come out speckled.
 #define SNAP 2
-// Colour e-ink: how much of a colour's saturation is left, out of 256. 140
-// first (a Kaleido panel's own muting); the user wanted the colour to read
-// everywhere -- icons, the play button, the battery -- so it keeps more.
+// Colour e-ink: how much of a colour's saturation is left, out of 256. Less
+// than a Kaleido panel's own muting would leave, so the colour still reads
+// everywhere -- icons, the play button, the battery.
 #define COLOUR_SAT 200
 
 static lv_display_t *display;
@@ -228,8 +227,7 @@ void eink_attach_display(lv_display_t *disp) {
 
 // On the greyscale panel the round icons become a reader's: paper, an ink
 // ring, the object in ink. The colour panel keeps the coloured ones, muted by
-// the filter like everything else (the user, 2026-12-09: colour e-ink is
-// colour everywhere).
+// the filter like everything else.
 // The descriptors keep their size and format, only the pixels they point at
 // change, so every page that shows one follows without knowing.
 static const uint8_t **icon_normal;

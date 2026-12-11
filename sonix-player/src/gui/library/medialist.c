@@ -1137,8 +1137,7 @@ static void row_update_quality(panel_t *p, row_t *row, const char *path) {
 }
 
 // The track's rating before its length, a gold star and the number ("4.5"),
-// on rated tracks only: the title keeps the room everywhere else. Asked for by
-// the user on 2026-12-09.
+// on rated tracks only: the title keeps the room everywhere else.
 static void row_update_rating(row_t *row, const char *path) {
 	if (!row->rating) {
 		return;
