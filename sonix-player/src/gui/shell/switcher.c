@@ -22,7 +22,7 @@
 // Diameter of the round back button. Small enough to stay out of the way of
 // the artwork, big enough to still be a comfortable touch target.
 #define BACK_BTN_SIZE 56
-#define CHEVRON_HALO_OPA 88		// the halo's darkest, in its middle (of 255)
+#define CHEVRON_HALO_OPA 60		// the halo's darkest, in its middle (of 255)
 #define CHEVRON_HALO_FEATHER 24 // how far out it fades to nothing
 
 static lv_obj_t *back_btn;
