@@ -473,6 +473,10 @@ void theme_set_eink_mode(int mode) {
 	config_set_int("ui", "eink", mode);
 	config_save();
 
+	// The boot logo is white under e-ink and the theme's otherwise: told now,
+	// not at the next start or theme change.
+	bootlogo_follow(active->dark, accent_index);
+
 	eink_filter_set((eink_mode_t)mode);
 	refresh_all();
 }

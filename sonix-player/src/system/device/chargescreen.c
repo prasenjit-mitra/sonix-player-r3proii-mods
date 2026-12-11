@@ -597,7 +597,10 @@ static void show_boot_logo(int percent) {
 	if (!was_on) {
 		unblank();
 	}
-	if (!bootlogo_show_now(config_get_bool("ui", "dark_theme", true), (int)config_get_int("ui", "accent", 0))) {
+	// Light under the e-ink look (the screen is paper then), as theme.c writes
+	// the boot marker; otherwise the theme that was chosen.
+	bool dark = config_get_bool("ui", "dark_theme", true) && config_get_int("ui", "eink", 0) == 0;
+	if (!bootlogo_show_now(dark, (int)config_get_int("ui", "accent", 0))) {
 		show_battery(percent);
 	}
 	if (!was_on) {
