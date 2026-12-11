@@ -16,6 +16,22 @@ HiBy R3 Pro II only. Everything below is added on top of it.
   Gonic, Airsonic, Ampache, LMS and others), and say "Subsonic" until it's known. Navidrome's
   disc icon shows only for Navidrome; other servers get a neutral server icon. The Navidrome
   icon is no longer washed out in Greyscale e-ink.
+- **Several Subsonic servers:** every server you sign in to is saved. Pick the one in use from
+  Server settings > Servers, or add another; signing out of one moves to the next.
+- **Ratings for Subsonic tracks:** the stars on the player work for server tracks too, in whole
+  stars (the Subsonic standard has no halves), saved on your server.
+- **Lyrics for Subsonic tracks:** taken from the server when it has them (Navidrome sends timed
+  lyrics), otherwise the usual LRCLIB download.
+- **Home screen editing:** + and Done sit at the top left (the status bar steps aside while
+  editing), clear of the dock; an icon removed with − disappears at once.
+- **Lyrics:** a song you pick opens on its cover; the lyrics stay up for the songs that follow
+  while you're watching.
+- **Boot logo:** white in e-ink, your theme's otherwise, the same on every boot and while
+  charging.
+- **Cover Flow:** a lifted track card passes behind the status bar instead of over it.
+- **Icons:** the Recently played and server icons are centred properly.
+- **Search:** the "Tracks" filter on the Qobuz, Tidal and Subsonic search pages showed its
+  internal name ("tracks_2").
 
 ## 1.3.4-r3proii.1
 
