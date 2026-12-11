@@ -216,6 +216,8 @@ static lv_obj_t *empty_label;
 // around to show.
 static lv_obj_t *back_veil;
 static lv_obj_t *back_card;
+static lv_obj_t *back_clip; // the window the card shows through, under the status bar
+static lv_obj_t *back_fade; // the card fading out under the bar, while it is lifted
 static lv_obj_t *back_body;
 static lv_obj_t *back_title;
 static char back_album[256]; // the name as the library spells it, not as the title shows it
@@ -1298,10 +1300,17 @@ static void menu_details_action(void *user) {
 #define CF_LIFT_UP_MS 220
 #define CF_LIFT_DOWN_MS 200
 #define CF_LIFT_GAP 8	   // between the menu and the scrub track
+#define CF_LIFT_FADE_H 28  // how far under the status bar a lifted card fades out
 static int32_t top_bar_h;  // the status bar, kept from coverflow_init()
 static lv_obj_t *lift_row; // the row the menu is for, while the card is lifted
 
-static void lift_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
+static void lift_cb(void *obj, int32_t v) {
+	lv_obj_set_style_translate_y(obj, v, 0);
+	lv_obj_set_hidden(back_fade, v == 0);
+	if (v != 0) {
+		lv_obj_move_foreground(back_fade);
+	}
+}
 
 static void lift_done_cb(lv_anim_t *a) {
 	(void)a;
@@ -1339,7 +1348,7 @@ static void lift_settle_cb(void) {
 static void lift_reset(void) {
 	lift_row = NULL;
 	lv_anim_delete(back_card, lift_cb);
-	lv_obj_set_style_translate_y(back_card, 0, 0);
+	lift_cb(back_card, 0);
 }
 
 // How far up the card has to go for `room` pixels under `row`, 0 when they are
@@ -1349,7 +1358,7 @@ static int32_t lift_needed(lv_obj_t *row, int32_t room) {
 	lv_obj_get_coords(row, &r);
 	lv_obj_get_coords(az.touch, &t);
 	int32_t bottom = t.y1 - CF_LIFT_GAP;
-	int32_t top = top_bar_h + CF_LIFT_GAP;
+	int32_t top = top_bar_h + CF_LIFT_FADE_H; // the row itself stays clear of the fade
 	int32_t up = r.y2 + room - bottom;
 	if (up <= 0) {
 		return 0;
@@ -1562,7 +1571,7 @@ static void back_fill(const char *album) {
 	}
 	lift_reset();
 	lv_obj_set_height(back_card, height);
-	lv_obj_align(back_card, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_align(back_card, LV_ALIGN_CENTER, 0, -top_bar_h / 2);
 }
 
 // Both halves of the turn narrow an object about its own middle.
@@ -2590,7 +2599,18 @@ void coverflow_init(gui_config_t *cfg) {
 	lv_obj_set_hidden(back_veil, true);
 	lv_obj_add_event_cb(back_veil, back_veil_clicked_cb, LV_EVENT_CLICKED, NULL);
 
-	back_card = lv_obj_create(back_veil);
+	// The card lives in a window that starts under the status bar, so a card
+	// lifted for the long-press menu passes behind the bar instead of over it,
+	// fading out on its way (back_fade, up only while it is lifted).
+	lv_obj_update_layout(sheet);
+	back_clip = lv_obj_create(back_veil);
+	lv_obj_remove_style_all(back_clip);
+	lv_obj_set_size(back_clip, lv_pct(100), lv_obj_get_height(sheet) - top_bar_h);
+	lv_obj_set_pos(back_clip, 0, top_bar_h);
+	lv_obj_set_scrollable(back_clip, false);
+	lv_obj_set_clickable(back_clip, false); // a tap beside the card is still the veil's
+
+	back_card = lv_obj_create(back_clip);
 	lv_obj_add_style(back_card, &theme_style_card, 0);
 	lv_obj_set_size(back_card, CF_BACK_W, CF_BACK_H_MIN);
 	lv_obj_set_style_radius(back_card, CF_BACK_RADIUS, 0);
@@ -2600,11 +2620,24 @@ void coverflow_init(gui_config_t *cfg) {
 	lv_obj_set_style_outline_width(back_card, 0, 0);
 	lv_obj_set_style_shadow_width(back_card, 0, 0);
 	lv_obj_set_style_pad_all(back_card, 0, 0);
-	lv_obj_align(back_card, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_align(back_card, LV_ALIGN_CENTER, 0, -top_bar_h / 2); // centred on the screen, not the window
 	lv_obj_set_scrollable(back_card, false);
 	// A tap on the card is not a tap on the veil.
 	lv_obj_set_event_bubble(back_card, false);
 	lv_obj_set_clickable(back_card, true);
+
+	back_fade = lv_obj_create(back_clip);
+	lv_obj_remove_style_all(back_fade);
+	lv_obj_set_size(back_fade, lv_pct(100), CF_LIFT_FADE_H);
+	lv_obj_set_pos(back_fade, 0, 0);
+	lv_obj_set_style_bg_color(back_fade, lv_color_black(), 0);
+	lv_obj_set_style_bg_grad_color(back_fade, lv_color_black(), 0);
+	lv_obj_set_style_bg_grad_dir(back_fade, LV_GRAD_DIR_VER, 0);
+	lv_obj_set_style_bg_opa(back_fade, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_main_opa(back_fade, LV_OPA_60, 0); // the veil's own dark at the bar
+	lv_obj_set_style_bg_grad_opa(back_fade, LV_OPA_TRANSP, 0);
+	lv_obj_set_clickable(back_fade, false);
+	lv_obj_set_hidden(back_fade, true);
 
 	// What is printed on the back, at a width that never changes: the card
 	// narrows over it and clips it, which is what turning looks like.
