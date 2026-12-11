@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
@@ -23,35 +24,57 @@
 
 #define SETS_MAX 200
 #define TRACKS_MAX 2000
+#define ART_PX 60 // as a server list's covers (navidromepage.c ROW_THUMB)
+#define ART_MAX 300
 
 lv_obj_t *downloads_screen;
 
 static gui_config_t *config;
+
+// The main page: All tracks, Albums, Playlists, as on a server's page, with
+// what is still coming above them.
 static lv_obj_t *main_container;
+static lv_obj_t *progress_box;
+static lv_obj_t *count_all, *count_albums, *count_playlists;
+
+// The albums, or the playlists.
+static lv_obj_t *sets_screen;
+static lv_obj_t *sets_container;
+static lv_obj_t *sets_title;
+static subsonicdl_kind_t sets_kind = SUBSONICDL_ALBUM;
+static subsonicdl_set_t albums[SETS_MAX], playlists[SETS_MAX];
+static int album_count, playlist_count;
+
+// A set's tracks, or every one.
 static lv_obj_t *tracks_screen;
 static lv_obj_t *tracks_container;
 static lv_obj_t *tracks_title;
-static char tracks_set[SUBSONICDL_KEY_MAX]; // the set the track page shows, "" every track
-
-// What the pages show, read again at every rebuild.
-static subsonicdl_set_t albums[SETS_MAX], playlists[SETS_MAX];
-static int album_count, playlist_count;
-static subsonicdl_track_t *tracks; // TRACKS_MAX of them, allocated at init
+static char tracks_set[SUBSONICDL_KEY_MAX]; // "" for every track
+static subsonicdl_track_t *tracks;			// TRACKS_MAX, allocated at init
 static int track_count;
 
-// Select mode: the rows tick instead of opening, and a bar at the bottom
-// deletes what is ticked. One page selects at a time.
+// Select mode on the albums, playlists or tracks: the rows tick instead of
+// opening, and a bar at the bottom deletes what is ticked.
 static bool selecting;
 static lv_obj_t *selecting_screen;
 static char (*picked)[SUBSONICDL_KEY_MAX]; // TRACKS_MAX keys
 static int picked_count;
-static lv_obj_t *main_bar, *tracks_bar;
+static lv_obj_t *sets_bar, *tracks_bar;
 
 static char menu_key[SUBSONICDL_KEY_MAX];
 static bool menu_is_set;
 
 static void rebuild_main(void);
+static void rebuild_sets(void);
 static void rebuild_tracks(void);
+
+static void rebuild_selecting(void) {
+	if (selecting_screen == sets_screen) {
+		rebuild_sets();
+	} else {
+		rebuild_tracks();
+	}
+}
 
 // ---------------------------------------------------------------------------
 // picking
@@ -97,8 +120,8 @@ static void select_set(lv_obj_t *screen, bool on) {
 	selecting = on;
 	selecting_screen = on ? screen : NULL;
 	picked_count = 0;
-	if (screen == downloads_screen) {
-		rebuild_main();
+	if (screen == sets_screen) {
+		rebuild_sets();
 	} else {
 		rebuild_tracks();
 	}
@@ -127,10 +150,9 @@ static void delete_picked_cb(lv_event_t *e) {
 	if (picked_count == 0) {
 		return;
 	}
-	bool sets = selecting_screen == downloads_screen;
 	char message[128];
 	snprintf(message, sizeof(message), tr("navidrome_dl_delete_n_note"), picked_count);
-	confirm_show("delete", message, "delete", do_delete_picked, (void *)(intptr_t)sets);
+	confirm_show("delete", message, "delete", do_delete_picked, (void *)(intptr_t)(selecting_screen == sets_screen));
 }
 
 // The red "Delete (n)" across the bottom while selecting.
@@ -151,7 +173,7 @@ static lv_obj_t *make_bar(lv_obj_t *screen) {
 }
 
 // ---------------------------------------------------------------------------
-// rows
+// rows, and their pictures
 // ---------------------------------------------------------------------------
 
 typedef void (*open_fn)(int index);
@@ -161,9 +183,55 @@ typedef struct {
 	bool set;
 	open_fn open;
 	int index;
+	// Its picture: a cover file, or a track whose own picture it is; decoded
+	// later, one row at a time (art_tick), and freed with the row.
+	char art[512];
+	bool art_is_track;
+	lv_obj_t *art_img;
+	cover_image_t cover;
+	bool art_done;
 } row_info_t;
 
-static void row_info_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
+static row_info_t *art_queue[ART_MAX];
+static int art_count;
+static lv_timer_t *art_timer;
+
+static void art_forget(row_info_t *info) {
+	for (int i = 0; i < art_count; i++) {
+		if (art_queue[i] == info) {
+			memmove(art_queue + i, art_queue + i + 1, (size_t)(art_count - i - 1) * sizeof(art_queue[0]));
+			art_count--;
+			return;
+		}
+	}
+}
+
+// One picture per tick: a list's covers come in one after another instead of
+// holding the screen still while they all decode.
+static void art_tick(lv_timer_t *t) {
+	(void)t;
+	if (art_count == 0) {
+		lv_timer_pause(art_timer);
+		return;
+	}
+	row_info_t *info = art_queue[0];
+	art_forget(info);
+	bool ok = info->art_is_track ? cover_load_for_file(info->art, ART_PX, ART_PX, COVER_FIT_COVER, &info->cover) : cover_load_image_file(info->art, ART_PX, ART_PX, COVER_FIT_COVER, &info->cover);
+	if (ok && info->art_img) {
+		info->art_done = true;
+		lv_image_set_src(info->art_img, &info->cover.dsc);
+		lv_obj_set_style_image_recolor_opa(info->art_img, LV_OPA_TRANSP, 0);
+	}
+}
+
+static void row_info_free_cb(lv_event_t *e) {
+	row_info_t *info = lv_event_get_user_data(e);
+	art_forget(info);
+	if (info->art_done) {
+		cover_free(&info->cover);
+	}
+	free(info);
+}
 
 static void row_cb(lv_event_t *e) {
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
@@ -172,11 +240,7 @@ static void row_cb(lv_event_t *e) {
 	row_info_t *info = lv_event_get_user_data(e);
 	if (selecting) {
 		toggle_pick(info->key);
-		if (selecting_screen == downloads_screen) {
-			rebuild_main();
-		} else {
-			rebuild_tracks();
-		}
+		rebuild_selecting();
 		return;
 	}
 	if (info->open) {
@@ -192,7 +256,7 @@ static void do_delete_one(void *user) {
 		subsonicdl_remove_track(menu_key);
 	}
 	toast_success("navidrome_dl_deleted");
-	rebuild_main();
+	rebuild_sets();
 	rebuild_tracks();
 }
 
@@ -213,10 +277,10 @@ static void row_menu_cb(lv_event_t *e) {
 	popover_show(lv_event_get_current_target(e), items, 1);
 }
 
-// A row: a tick in select mode, the name and a line under it, and a ⋮ that
-// offers deleting it. `dim` for a track still to download.
-static void add_row(lv_obj_t *parent, const char *key, bool set, const char *name, const char *line, bool dim,
-					open_fn open, int index) {
+// A row as on a server's lists: a picture, the name and a line under it, and
+// a ⋮ to delete it; a tick in front in select mode. `dim` for a track still
+// to download. `art` is a cover file, or with `art_is_track` a track.
+static void add_row(lv_obj_t *parent, const char *key, bool set, const char *name, const char *line, bool dim, open_fn open, int index, const char *art, bool art_is_track) {
 	row_info_t *info = calloc(1, sizeof(*info));
 	if (!info) {
 		return;
@@ -225,18 +289,20 @@ static void add_row(lv_obj_t *parent, const char *key, bool set, const char *nam
 	info->set = set;
 	info->open = open;
 	info->index = index;
+	snprintf(info->art, sizeof(info->art), "%s", art ? art : "");
+	info->art_is_track = art_is_track;
 
 	lv_obj_t *row = lv_obj_create(parent);
-	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(row, lv_pct(100), 88);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(row, 12, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_ver(row, 10, 0);
+	lv_obj_set_style_pad_ver(row, 0, 0);
 	lv_obj_set_style_pad_left(row, 16, 0);
 	lv_obj_set_style_pad_right(row, 4, 0);
-	lv_obj_set_style_pad_column(row, 12, 0);
+	lv_obj_set_style_pad_column(row, 8, 0);
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_clickable(row, true);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -244,13 +310,29 @@ static void add_row(lv_obj_t *parent, const char *key, bool set, const char *nam
 	lv_obj_add_event_cb(row, row_cb, LV_EVENT_CLICKED, info);
 	lv_obj_add_event_cb(row, row_info_free_cb, LV_EVENT_DELETE, info);
 
-	if (selecting && key[0]) {
+	if (selecting) {
 		lv_obj_t *tick = lv_image_create(row);
 		bool on = is_picked(key);
 		lv_image_set_src(tick, on ? &icon_circle_check : &icon_select_mode);
 		lv_obj_set_style_image_recolor(tick, on ? theme()->accent : theme()->text_secondary, 0);
 		lv_obj_set_style_image_recolor_opa(tick, LV_OPA_COVER, 0);
 		lv_obj_set_clickable(tick, false);
+	}
+
+	// The picture: a note until it is decoded, as on a server's lists.
+	lv_obj_t *img = lv_image_create(row);
+	lv_obj_set_size(img, ART_PX, ART_PX);
+	lv_image_set_inner_align(img, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_src(img, &icon_music2);
+	lv_obj_add_style(img, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(img, 6, 0);
+	lv_obj_set_style_clip_corner(img, true, 0);
+	lv_obj_set_clickable(img, false);
+	info->art_img = img;
+	if (info->art[0] && art_count < ART_MAX) {
+		art_queue[art_count++] = info;
+		lv_timer_resume(art_timer);
 	}
 
 	lv_obj_t *col = lv_obj_create(row);
@@ -266,6 +348,7 @@ static void add_row(lv_obj_t *parent, const char *key, bool set, const char *nam
 	lv_label_set_text(title, name);
 	lv_obj_add_style(title, dim ? &theme_style_text_dim : &theme_style_text, 0);
 	lv_obj_set_style_text_font(title, &font_ui_22, 0);
+	lv_obj_set_height(title, lv_font_get_line_height(&font_ui_22)); // one line, then "...
 	if (line && line[0]) {
 		lv_obj_t *under = lv_label_create(col);
 		lv_obj_set_width(under, lv_pct(100));
@@ -273,9 +356,10 @@ static void add_row(lv_obj_t *parent, const char *key, bool set, const char *nam
 		lv_label_set_text(under, line);
 		lv_obj_add_style(under, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(under, &font_ui_18, 0);
+		lv_obj_set_height(under, lv_font_get_line_height(&font_ui_18));
 	}
 
-	if (key[0] && !selecting) {
+	if (!selecting) {
 		lv_obj_t *dots = lv_btn_create(row);
 		lv_obj_set_size(dots, 48, 48);
 		lv_obj_set_style_bg_opa(dots, LV_OPA_TRANSP, 0);
@@ -300,6 +384,15 @@ static void note(lv_obj_t *parent, const char *text) {
 	lv_label_set_text(label, text);
 }
 
+// Room under the last row for the bar while selecting.
+static void bar_room(lv_obj_t *container, lv_obj_t *screen) {
+	if (selecting && selecting_screen == screen) {
+		lv_obj_t *space = lv_obj_create(container);
+		lv_obj_remove_style_all(space);
+		lv_obj_set_size(space, 10, 80);
+	}
+}
+
 static void duration_text(int seconds, char *out, size_t size) {
 	if (seconds <= 0) {
 		out[0] = '\0';
@@ -311,7 +404,7 @@ static void duration_text(int seconds, char *out, size_t size) {
 }
 
 // ---------------------------------------------------------------------------
-// the track page: a set's tracks, or every one
+// tracks: a set's, or every one
 // ---------------------------------------------------------------------------
 
 static void play_track(int index) {
@@ -356,13 +449,9 @@ static void rebuild_tracks(void) {
 		} else {
 			snprintf(line, sizeof(line), "%s \xC2\xB7 %s \xC2\xB7 %s", t->artist, length, t->server);
 		}
-		add_row(tracks_container, t->key, false, t->title, line, !t->done, play_track, i);
+		add_row(tracks_container, t->key, false, t->title, line, !t->done, play_track, i, t->done ? t->path : NULL, true);
 	}
-	if (selecting && selecting_screen == tracks_screen) {
-		lv_obj_t *space = lv_obj_create(tracks_container); // room above the bar
-		lv_obj_remove_style_all(space);
-		lv_obj_set_size(space, 10, 80);
-	}
+	bar_room(tracks_container, tracks_screen);
 	bar_refresh(tracks_bar);
 }
 
@@ -376,38 +465,33 @@ static void tracks_open(const char *set_key, const char *title) {
 }
 
 // ---------------------------------------------------------------------------
-// the main page
+// the albums, or the playlists
 // ---------------------------------------------------------------------------
 
-static void open_album(int index) {
-	if (index >= 0 && index < album_count) {
-		tracks_open(albums[index].key, albums[index].title);
+static void open_set(int index) {
+	const subsonicdl_set_t *list = sets_kind == SUBSONICDL_ALBUM ? albums : playlists;
+	int n = sets_kind == SUBSONICDL_ALBUM ? album_count : playlist_count;
+	if (index >= 0 && index < n) {
+		tracks_open(list[index].key, list[index].title);
 	}
 }
 
-static void open_playlist(int index) {
-	if (index >= 0 && index < playlist_count) {
-		tracks_open(playlists[index].key, playlists[index].title);
-	}
+static void read_sets(void) {
+	album_count = subsonicdl_sets(SUBSONICDL_ALBUM, albums, SETS_MAX);
+	playlist_count = subsonicdl_sets(SUBSONICDL_PLAYLIST, playlists, SETS_MAX);
 }
 
-static void open_all(int index) {
-	(void)index;
-	tracks_open(NULL, tr("navidrome_dl_all_songs"));
-}
-
-static void cancel_cb(lv_event_t *e) {
-	(void)e;
-	subsonicdl_cancel();
-	toast_plain("navidrome_dl_cancelled");
-	rebuild_main();
-}
-
-static void add_sets(const char *heading, const subsonicdl_set_t *list, int n, open_fn open) {
-	if (n == 0) {
+static void rebuild_sets(void) {
+	if (!sets_container) {
 		return;
 	}
-	settingsrow_heading(main_container, heading);
+	lv_obj_clean(sets_container);
+	read_sets();
+	const subsonicdl_set_t *list = sets_kind == SUBSONICDL_ALBUM ? albums : playlists;
+	int n = sets_kind == SUBSONICDL_ALBUM ? album_count : playlist_count;
+	if (n == 0) {
+		note(sets_container, tr("navidrome_dl_empty"));
+	}
 	for (int i = 0; i < n; i++) {
 		char line[400];
 		if (list[i].done < list[i].count) {
@@ -417,7 +501,52 @@ static void add_sets(const char *heading, const subsonicdl_set_t *list, int n, o
 			snprintf(count, sizeof(count), tr(list[i].count == 1 ? "playlist_track_2" : "playlist_tracks"), list[i].count);
 			snprintf(line, sizeof(line), "%s \xC2\xB7 %s \xC2\xB7 %s", list[i].artist, list[i].server, count);
 		}
-		add_row(main_container, list[i].key, true, list[i].title, line, false, open, i);
+		add_row(sets_container, list[i].key, true, list[i].title, line, false, open_set, i, list[i].cover, false);
+	}
+	bar_room(sets_container, sets_screen);
+	bar_refresh(sets_bar);
+}
+
+static void sets_open(subsonicdl_kind_t kind) {
+	sets_kind = kind;
+	lv_label_set_text(sets_title, tr(kind == SUBSONICDL_ALBUM ? "albums" : "playlists"));
+	selecting = false;
+	picked_count = 0;
+	rebuild_sets();
+	switch_screen(sets_screen);
+}
+
+// ---------------------------------------------------------------------------
+// the main page
+// ---------------------------------------------------------------------------
+
+static void cancel_cb(lv_event_t *e) {
+	(void)e;
+	subsonicdl_cancel();
+	toast_plain("navidrome_dl_cancelled");
+	rebuild_main();
+}
+
+static void all_cb(lv_event_t *e) {
+	(void)e;
+	tracks_open(NULL, tr("music_all_tracks"));
+}
+
+static void albums_cb(lv_event_t *e) {
+	(void)e;
+	sets_open(SUBSONICDL_ALBUM);
+}
+
+static void playlists_cb(lv_event_t *e) {
+	(void)e;
+	sets_open(SUBSONICDL_PLAYLIST);
+}
+
+static void set_count(lv_obj_t *label, int n) {
+	char text[16];
+	snprintf(text, sizeof(text), "%d", n);
+	if (label) {
+		lv_label_set_text(label, text);
 	}
 }
 
@@ -425,36 +554,21 @@ static void rebuild_main(void) {
 	if (!main_container) {
 		return;
 	}
-	lv_obj_clean(main_container);
-	album_count = subsonicdl_sets(SUBSONICDL_ALBUM, albums, SETS_MAX);
-	playlist_count = subsonicdl_sets(SUBSONICDL_PLAYLIST, playlists, SETS_MAX);
-	int total = subsonicdl_track_count();
+	read_sets();
+	set_count(count_all, subsonicdl_track_count());
+	set_count(count_albums, album_count);
+	set_count(count_playlists, playlist_count);
 
+	lv_obj_clean(progress_box);
 	char now[SUBSONICDL_TITLE_MAX];
 	int pending = subsonicdl_pending(now, sizeof(now));
-	if (pending > 0 && !selecting) {
+	lv_obj_set_hidden(progress_box, pending == 0);
+	if (pending > 0) {
 		char text[256];
 		snprintf(text, sizeof(text), tr("navidrome_dl_progress"), now[0] ? now : "...", pending);
-		note(main_container, text);
-		settingsrow_action(main_container, "navidrome_dl_cancel", cancel_cb, NULL);
+		note(progress_box, text);
+		settingsrow_action(progress_box, "navidrome_dl_cancel", cancel_cb, NULL);
 	}
-
-	if (total == 0 && pending == 0) {
-		note(main_container, tr("navidrome_dl_empty"));
-	}
-	if (total > 0 && !selecting) {
-		char text[96];
-		snprintf(text, sizeof(text), "%s (%d)", tr("navidrome_dl_all_songs"), total);
-		add_row(main_container, "", false, text, NULL, false, open_all, 0);
-	}
-	add_sets(tr("albums"), albums, album_count, open_album);
-	add_sets(tr("playlists"), playlists, playlist_count, open_playlist);
-	if (selecting && selecting_screen == downloads_screen) {
-		lv_obj_t *space = lv_obj_create(main_container);
-		lv_obj_remove_style_all(space);
-		lv_obj_set_size(space, 10, 80);
-	}
-	bar_refresh(main_bar);
 }
 
 // The download thread finished something: read again, unless the user is
@@ -467,12 +581,19 @@ static void changed_async(void *user) {
 	lv_obj_t *active = lv_screen_active();
 	if (active == downloads_screen) {
 		rebuild_main();
+	} else if (active == sets_screen) {
+		rebuild_sets();
 	} else if (active == tracks_screen) {
 		rebuild_tracks();
 	}
 }
 
 static void changed_cb(void) { gui_post(changed_async, NULL); }
+
+static void main_loaded_cb(lv_event_t *e) {
+	(void)e;
+	rebuild_main();
+}
 
 void downloadspage_open(void) {
 	subsonicdl_set_root(storage_sd_root());
@@ -498,6 +619,19 @@ static lv_obj_t *corner(lv_obj_t *screen, const lv_image_dsc_t *glyph, lv_event_
 	return button;
 }
 
+// A page with a list, a select button and the delete bar.
+static lv_obj_t *list_page(lv_obj_t **container, lv_obj_t **title, lv_obj_t **bar, gui_config_t *cfg) {
+	lv_obj_t *screen = lv_obj_create(NULL);
+	*container = settingsrow_page(screen, cfg, "navidrome_downloads");
+	*title = settingsrow_page_title(screen);
+	corner(screen, &icon_select_mode, select_cb);
+	*bar = make_bar(screen);
+	switcher_attach_back_gesture(screen);
+	player_sheet_attach_drag(screen, true);
+	player_sheet_attach_drag(*container, true);
+	return screen;
+}
+
 void downloadspage_init(gui_config_t *cfg) {
 	config = cfg;
 	tracks = calloc(TRACKS_MAX, sizeof(*tracks));
@@ -505,20 +639,27 @@ void downloadspage_init(gui_config_t *cfg) {
 
 	downloads_screen = lv_obj_create(NULL);
 	main_container = settingsrow_page(downloads_screen, cfg, "navidrome_downloads");
-	corner(downloads_screen, &icon_select_mode, select_cb);
-	main_bar = make_bar(downloads_screen);
+	progress_box = lv_obj_create(main_container);
+	lv_obj_remove_style_all(progress_box);
+	lv_obj_set_size(progress_box, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(progress_box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(progress_box, 8, 0);
+	lv_obj_set_style_pad_bottom(progress_box, 8, 0);
+	lv_obj_set_event_bubble(progress_box, true);
+	lv_obj_set_hidden(progress_box, true);
+	settingsrow_add(main_container, "music_all_tracks", &count_all, all_cb, NULL);
+	settingsrow_add(main_container, "albums", &count_albums, albums_cb, NULL);
+	settingsrow_add(main_container, "playlists", &count_playlists, playlists_cb, NULL);
+	lv_obj_add_event_cb(downloads_screen, main_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(downloads_screen);
 	player_sheet_attach_drag(downloads_screen, true);
 	player_sheet_attach_drag(main_container, true);
 
-	tracks_screen = lv_obj_create(NULL);
-	tracks_container = settingsrow_page(tracks_screen, cfg, "navidrome_downloads");
-	tracks_title = settingsrow_page_title(tracks_screen);
-	corner(tracks_screen, &icon_select_mode, select_cb);
-	tracks_bar = make_bar(tracks_screen);
-	switcher_attach_back_gesture(tracks_screen);
-	player_sheet_attach_drag(tracks_screen, true);
-	player_sheet_attach_drag(tracks_container, true);
+	sets_screen = list_page(&sets_container, &sets_title, &sets_bar, cfg);
+	tracks_screen = list_page(&tracks_container, &tracks_title, &tracks_bar, cfg);
+
+	art_timer = lv_timer_create(art_tick, 40, NULL);
+	lv_timer_pause(art_timer);
 
 	subsonicdl_set_root(storage_sd_root());
 	subsonicdl_set_changed_cb(changed_cb);

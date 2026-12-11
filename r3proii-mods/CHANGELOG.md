@@ -17,6 +17,14 @@ HiBy R3 Pro II only. Everything below is added on top of it.
   product first: Navidrome, Jellyfin, Emby, Plex, Nextcloud Music or another Subsonic server,
   with a hint for each (Jellyfin and Emby need a Subsonic plugin, Plex the Plexsonic bridge).
   Each server has its own audio quality and a switch for sending plays to it.
+- **Subsonic downloads, for listening offline:** Download in the menu of a song, an album or a
+  playlist saves the server's original file (with its lyrics) to the card, apart from your own
+  music. The download button on the server list opens them, with no network needed: All tracks,
+  Albums and Playlists, Delete on each, and a select mode to delete many.
+- **Subsonic song menu:** Add to queue, Add to playlist (your server playlists, or a new one),
+  Rate, Show album, Details and Download, as for local music; and **All tracks** on each server.
+- **Subsonic quality:** Auto (the original, and a smaller stream only while the network can't keep
+  up) or Original.
 - **Ratings for Subsonic tracks:** the stars on the player work for server tracks too, in whole
   stars (the Subsonic standard has no halves), saved on your server.
 - **Lyrics for Subsonic tracks:** taken from the server when it has them (Navidrome sends timed
