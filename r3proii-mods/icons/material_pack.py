@@ -102,9 +102,11 @@ ICONS = {
         '<rect x="-14" y="-28" width="38" height="6" rx="3" fill="#80CBC4"/>'
         '<rect x="-14" y="18" width="20" height="6" rx="3" fill="#4DB6AC"/>'
         '<circle cx="36" cy="34" r="24" fill="#EF6C00"/>'
+        # the note's own box measured and centred on the badge's centre
+        '<g transform="translate(-3.2 2.2)">'
         '<rect x="38" y="16" width="5.5" height="25" rx="2" fill="#FFFFFF"/>'
         '<ellipse cx="33" cy="42" rx="9" ry="7" fill="#FFFFFF"/>'
-        '<path d="M43.5 17 Q55 21 52 33" stroke="#FFFFFF" stroke-width="4.5" fill="none" stroke-linecap="round"/>', True),
+        '<path d="M43.5 17 Q55 21 52 33" stroke="#FFFFFF" stroke-width="4.5" fill="none" stroke-linecap="round"/></g>', True),
     "radio": ("Radio", "#F4511E", "",
         '<path d="M-26 -30 L22 -60" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>'
         '<circle cx="22" cy="-60" r="5" fill="#FFFFFF"/>'
@@ -402,11 +404,13 @@ ICONS.update({
         '<rect x="-48" y="-36" width="62" height="13" rx="6.5" fill="#FFFFFF"/><rect x="-48" y="-10" width="50" height="13" rx="6.5" fill="#FFFFFF"/>'
         '<rect x="-48" y="16" width="36" height="13" rx="6.5" fill="#B2DFDB"/>'
         '<circle cx="28" cy="22" r="24" fill="#FFCA28"/><path d="M28 10 V34 M16 22 H40" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/>', True),
+    # Recently played: the round arrow concentric with the circle, and the clock
+    # concentric with the arrow, the same gap all round between the two.
     "smart_played": ("Recently played", "#5C6BC0", "",
-        '<path d="M-44 -6 A46 46 0 1 1 -32 26" fill="none" stroke="#C5CAE9" stroke-width="9" stroke-linecap="round"/>'
-        '<path d="M-60 -16 L-44 2 L-28 -16 Z" fill="#C5CAE9" stroke="#C5CAE9" stroke-width="5" stroke-linejoin="round"/>'
-        '<circle cx="2" cy="0" r="34" fill="#FFFFFF"/>'
-        '<path d="M2 -20 V0 L16 10" fill="none" stroke="#3949AB" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>', True),
+        '<path d="M-43.6 -6.1 A44 44 0 1 1 -34.2 27.7" fill="none" stroke="#C5CAE9" stroke-width="9" stroke-linecap="round"/>'
+        '<path d="M-59.6 -16.1 L-43.6 1.9 L-27.6 -16.1 Z" fill="#C5CAE9" stroke="#C5CAE9" stroke-width="5" stroke-linejoin="round"/>'
+        '<circle r="31" fill="#FFFFFF"/>'
+        '<path d="M0 -18 V0 L13 9" fill="none" stroke="#3949AB" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>', True),
     "smart_rated": ("Top rated", "#FB8C00", "",
         '<path d="M0 -50 L14 -18 L48 -15 L22 8 L30 42 L0 24 L-30 42 L-22 8 L-48 -15 L-14 -18 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/>'
         '<path d="M0 -50 L14 -18 L48 -15 L22 8 L30 42 L0 24 Z" fill="#FFE0B2" stroke="#FFE0B2" stroke-width="6" stroke-linejoin="round"/>', True),
@@ -420,7 +424,7 @@ ICONS.update({
 })
 
 # Objects moved so they sit in the middle of their circle (measured; a few set by eye)
-SHIFT = {'artist': (-3.6, -8.8), 'album_artist': (0.6, -10.2), 'playlist': (-1.9, -8.9), 'most_played': (2.9, 7.9), 'books': (0.1, -5.8), 'genre': (-0.9, 4.8), 'metronome': (0.1, 4.6), 'dlna': (3.2, 0.1), 'qobuz': (-2.1, -2.1), 'album': (-0.9, 2.1), 'year': (0.1, 2.1), 'now_playing': (-6.5, 0), 'flappy_bird': (-2.5, -2.2), 'radio': (0, 4.5), 'streaming': (-1.9, 3.1), 'audiobook_series': (1.1, 4.6), 'audiobook_author': (-0.4, -3.5), 'smart_added': (-1.9, -4.9), 'smart_played': (5.1, 5.1), 'smart_rated': (0.1, 2.1)}
+SHIFT = {'artist': (-3.6, -8.8), 'album_artist': (0.6, -10.2), 'playlist': (-1.9, -8.9), 'most_played': (2.9, 7.9), 'books': (0.1, -5.8), 'genre': (-0.9, 4.8), 'metronome': (0.1, 4.6), 'dlna': (3.2, 0.1), 'qobuz': (-2.1, -2.1), 'album': (-0.9, 2.1), 'year': (0.1, 2.1), 'now_playing': (-6.5, 0), 'flappy_bird': (-2.5, -2.2), 'radio': (0, 4.5), 'streaming': (-1.9, 3.1), 'audiobook_series': (1.1, 4.6), 'audiobook_author': (-0.4, -3.5), 'smart_added': (-1.9, -4.9), 'smart_rated': (0.1, 2.1)}
 for _n, (_dx, _dy) in SHIFT.items():
     _c, _col, _bg, _obj, _ls = ICONS[_n]
     ICONS[_n] = (_c, _col, _bg, '<g transform="translate(%g %g)">%s</g>' % (_dx, _dy, _obj), _ls)

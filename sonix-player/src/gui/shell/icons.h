@@ -276,6 +276,7 @@ extern const lv_image_dsc_t icon_view_grid;
 extern const lv_image_dsc_t icon_view_list;
 extern const lv_image_dsc_t icon_heart_line;
 extern const lv_image_dsc_t icon_heart_solid;
+extern lv_image_dsc_t icon_menu_server;
 extern lv_image_dsc_t icon_sb_coverflow;
 extern lv_image_dsc_t icon_sbm_coverflow;
 extern lv_image_dsc_t icon_sb_podcast;
@@ -371,6 +372,5 @@ extern lv_image_dsc_t icon_sbm_smart_never;
 extern lv_image_dsc_t icon_sb_bluetooth_receiver;
 extern lv_image_dsc_t icon_sbm_bluetooth_receiver;
 extern lv_image_dsc_t icon_sbw_music;
-extern lv_image_dsc_t icon_menu_server;
 
 #endif // ICONS_H
