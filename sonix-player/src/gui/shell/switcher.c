@@ -22,6 +22,8 @@
 // Diameter of the round back button. Small enough to stay out of the way of
 // the artwork, big enough to still be a comfortable touch target.
 #define BACK_BTN_SIZE 56
+#define CHEVRON_HALO_OPA 88		// the halo's darkest, in its middle (of 255)
+#define CHEVRON_HALO_FEATHER 24 // how far out it fades to nothing
 
 static lv_obj_t *back_btn;
 static lv_obj_t *back_btn_icon;
@@ -695,7 +697,18 @@ static void chevron_apply_color(void) {
 	if (!back_btn_icon) {
 		return;
 	}
-	if (chevron_in_player && chevron_over_cover) {
+	// Over the artwork the chevron also sits on a soft dark halo, so a white
+	// arrow still reads on a white cover: a faint disc whose edge the shadow
+	// feathers out (LVGL draws a shadow only outside its object, so the disc is
+	// what fills the middle).
+	bool halo = chevron_in_player && chevron_over_cover;
+	lv_obj_set_style_radius(back_btn_icon, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(back_btn_icon, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(back_btn_icon, halo ? CHEVRON_HALO_OPA : LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_color(back_btn_icon, lv_color_black(), 0);
+	lv_obj_set_style_shadow_width(back_btn_icon, halo ? CHEVRON_HALO_FEATHER : 0, 0);
+	lv_obj_set_style_shadow_opa(back_btn_icon, halo ? CHEVRON_HALO_OPA : LV_OPA_TRANSP, 0);
+	if (halo) {
 		lv_obj_set_style_image_recolor(back_btn_icon, lv_color_white(), 0);
 		lv_obj_set_style_image_recolor_opa(back_btn_icon, LV_OPA_COVER, 0);
 	} else if (!chevron_in_player && chevron_tint_screen && chevron_page == chevron_tint_screen) {
@@ -806,6 +819,7 @@ void back_btn_init(gui_config_t *cfg) {
 	lv_obj_set_style_border_width(back_btn, 0, 0);
 	lv_obj_set_style_shadow_width(back_btn, 0, 0);
 	lv_obj_set_style_pad_all(back_btn, 0, 0);
+	lv_obj_set_overflow_visible(back_btn, true); // the chevron's halo is wider than the button
 	lv_obj_add_event_cb(back_btn, back_btn_cb, LV_EVENT_CLICKED, NULL);
 
 	place_back_btn(true);
