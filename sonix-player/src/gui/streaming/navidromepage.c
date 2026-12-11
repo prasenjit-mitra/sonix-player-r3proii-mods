@@ -7,7 +7,6 @@
 #include <malloc.h>
 
 #include "src/gui/shell/confirm.h"
-#include "src/gui/shell/eink.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -906,12 +905,10 @@ static void fill_list(int from) {
 }
 
 // ---------------------------------------------------------------------------
-// the server's own name
+// the servers' names and logos
 // ---------------------------------------------------------------------------
 
-// The tile, the menu entry and this page are called after the server they talk
-// to -- "Subsonic" (the language's text) until it is known -- and wear
-// Navidrome's disc only for Navidrome, a neutral server icon for anything else.
+// What a server says it is (the OpenSubsonic "type"), as a name.
 static const struct {
 	const char *kind, *name;
 } SERVER_NAMES[] = {
@@ -948,29 +945,56 @@ static void server_name(const char *kind, char *out, size_t size) {
 	out[n] = '\0';
 }
 
-static char login_before[SUBSONIC_NAME_MAX + 64]; // the account in use when a sign-in was asked
-static void account_changed(void);
-static void servers_refresh(void);
+// The products "Add new server" offers, with their logos; the last stands for
+// every other Subsonic server. Jellyfin, Emby and Plex speak Subsonic only
+// through an add-on, which their line and the sign-in page say.
+static const struct {
+	const char *key;			// [subsonic] a<N>_type
+	const char *name;			// NULL: the language's "other server"
+	const lv_image_dsc_t *icon; // a 96 px round logo
+	const char *via;			// its line in the picker, NULL none
+	const char *hint;			// the note on the sign-in page
+} SERVER_TYPES[] = {
+	{"navidrome", "Navidrome", &icon_sb_srv_navidrome, NULL, "navidrome_login_note"},
+	{"jellyfin", "Jellyfin", &icon_sb_srv_jellyfin, "navidrome_via_jellyfin", "navidrome_hint_jellyfin"},
+	{"emby", "Emby", &icon_sb_srv_emby, "navidrome_via_emby", "navidrome_hint_emby"},
+	{"plex", "Plex", &icon_sb_srv_plex, "navidrome_via_plex", "navidrome_hint_plex"},
+	{"nextcloud", "Nextcloud Music", &icon_sb_srv_nextcloud, "navidrome_via_nextcloud", "navidrome_hint_nextcloud"},
+	{"", NULL, &icon_sb_server, "navidrome_via_other", "navidrome_login_note"},
+};
+#define SERVER_TYPE_COUNT ((int)(sizeof(SERVER_TYPES) / sizeof(SERVER_TYPES[0])))
+#define SERVER_TYPE_OTHER (SERVER_TYPE_COUNT - 1)
 
-void navidromepage_name_refresh(void) {
-	static bool named;
-	static char named_kind[32];
-	char kind[sizeof(named_kind)];
-	subsonic_server_kind(kind, sizeof(kind));
-	if (named && strcmp(kind, named_kind) == 0) {
+// A saved server's product: as it was added, or for one added before the
+// choice existed, from what the server says it is.
+static int server_type_of(const subsonic_account_t *a) {
+	const char *key = a->type[0] ? a->type : a->kind;
+	for (int i = 0; i < SERVER_TYPE_OTHER; i++) {
+		if (strncmp(key, SERVER_TYPES[i].key, strlen(SERVER_TYPES[i].key)) == 0) {
+			return i;
+		}
+	}
+	return SERVER_TYPE_OTHER;
+}
+
+// A saved server's name: its product's, or what another server says it is.
+static void account_title(const subsonic_account_t *a, char *out, size_t size) {
+	int t = server_type_of(a);
+	if (SERVER_TYPES[t].name) {
+		snprintf(out, size, "%s", SERVER_TYPES[t].name);
 		return;
 	}
-	named = true;
-	snprintf(named_kind, sizeof(named_kind), "%s", kind);
-
-	char name[48];
-	server_name(kind, name, sizeof(name));
-	lang_set_override("navidrome", name);
-	bool navidrome = strcmp(kind, "navidrome") == 0;
-	eink_icon_show_as(&icon_sb_navidrome, navidrome ? NULL : &icon_sb_server);
-	eink_icon_show_as(&icon_sbm_navidrome, navidrome ? NULL : &icon_sbm_server);
-	eink_icon_show_as(&icon_menu_navidrome, navidrome ? NULL : &icon_menu_server);
+	server_name(a->kind, out, size);
+	if (!out[0]) {
+		snprintf(out, size, "%s", tr("navidrome_other_server"));
+	}
 }
+
+static char login_before[SUBSONIC_NAME_MAX + 64]; // the account in use when a sign-in was asked
+static int login_type = SERVER_TYPE_OTHER;		  // the product picked for the sign-in under way
+static void account_changed(void);
+static void servers_refresh(void);
+static void browse_open(void);
 
 // ---------------------------------------------------------------------------
 // what comes back from the worker, on the GUI thread
@@ -979,7 +1003,6 @@ void navidromepage_name_refresh(void) {
 static void job_done_cb(void *user) {
 	(void)user;
 	busy_hide();
-	navidromepage_name_refresh(); // any answer may be the first to say what the server is
 
 	if (result_error[0]) {
 		gui_notify_popup(result_error);
@@ -989,13 +1012,15 @@ static void job_done_cb(void *user) {
 
 	switch (result_kind) {
 	case JOB_LOGIN:
+		subsonic_set_active_type(SERVER_TYPES[login_type].key);
 		if (strcmp(login_before, subsonic_display_name()) != 0) {
 			account_changed(); // another server than the one in use
 		} else {
-			rebuild_home();
 			servers_refresh();
 		}
-		switch_screen(navidrome_screen);
+		// Back from the server's page goes to the list, not to the sign-in.
+		switch_screen_return_to(navidrome_screen);
+		browse_open();
 		toast_success("signed_in");
 		break;
 
@@ -2160,6 +2185,7 @@ static lv_obj_t *server_field;
 static lv_obj_t *user_field;
 static lv_obj_t *password_field;
 static lv_obj_t *password_eye_icon;
+static lv_obj_t *login_note; // what to type for the product picked
 static keyboard_t *login_keyboard;
 
 static void password_eye_refresh(void) {
@@ -2256,25 +2282,23 @@ static void build_login_page(gui_config_t *cfg) {
 	lv_obj_center(password_eye_icon);
 	password_eye_refresh();
 
-	lv_obj_t *note = lv_label_create(login_screen);
-	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note, cfg->screen_width - 2 * cfg->padding);
-	lv_obj_align(note, LV_ALIGN_TOP_LEFT, cfg->padding, top + 216);
-	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_18, 0);
-	lv_label_set_text(note, tr("navidrome_login_note"));
+	login_note = lv_label_create(login_screen);
+	lv_label_set_long_mode(login_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(login_note, cfg->screen_width - 2 * cfg->padding);
+	lv_obj_align(login_note, LV_ALIGN_TOP_LEFT, cfg->padding, top + 216);
+	lv_obj_add_style(login_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(login_note, &font_ui_18, 0);
+	lv_label_set_text(login_note, tr("navidrome_login_note"));
 
 	login_keyboard = keyboard_create(login_screen, cfg->screen_width, 316, server_field, NULL, "ok", login_accept_cb,
 									 NULL);
 	switcher_attach_back_gesture(login_screen);
 }
 
-// "Add a server": the same page, empty.
-static void open_login_new_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	(void)e;
+// The sign-in page for a server of product `type`, empty, with its note.
+static void login_open(int type) {
+	login_type = type < 0 || type >= SERVER_TYPE_COUNT ? SERVER_TYPE_OTHER : type;
+	lv_label_set_text(login_note, tr(SERVER_TYPES[login_type].hint));
 	lv_textarea_set_text(server_field, "");
 	lv_textarea_set_text(user_field, "");
 	lv_textarea_set_text(password_field, "");
@@ -2282,20 +2306,6 @@ static void open_login_new_cb(lv_event_t *e) {
 	password_eye_refresh();
 	keyboard_reset(login_keyboard);
 	focus_field(server_field);
-	switch_screen(login_screen);
-}
-
-static void open_login_cb(lv_event_t *e) {
-	(void)e;
-	// The server and the user as last saved: changing the password, or signing
-	// back in after signing out, is the usual reason to be here.
-	lv_textarea_set_text(server_field, subsonic_server());
-	lv_textarea_set_text(user_field, config_get("subsonic", "user", ""));
-	lv_textarea_set_text(password_field, "");
-	lv_textarea_set_password_mode(password_field, true);
-	password_eye_refresh();
-	keyboard_reset(login_keyboard);
-	focus_field(subsonic_server()[0] ? password_field : server_field);
 	switch_screen(login_screen);
 }
 
@@ -2336,8 +2346,8 @@ static void update_corner_buttons(void) {
 
 // Same shape as the Music corner buttons: 56 px, transparent, aligned top
 // right and stepped leftwards one slot at a time.
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
-	lv_obj_t *button = lv_btn_create(navidrome_screen);
+static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
+	lv_obj_t *button = lv_btn_create(screen);
 	lv_obj_set_size(button, 56, 56);
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(button, 0, 0);
@@ -2355,18 +2365,33 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 }
 
 // ---------------------------------------------------------------------------
-// Qobuz settings
+// A server's settings
 //
-// The corner holds the gear (as on the Music page) and the magnifier; this page
-// holds what is done once a year: quality as pills, like every other multiple
-// choice in this interface, and sign-out as a row.
+// Opened from its ⋮ in the list, or the gear on its page: the download quality
+// as pills, as on every other multiple choice, whether plays are sent to it,
+// and taking it off the list. Each saved server has its own.
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *qsettings_screen;
+static lv_obj_t *qsettings_title;
 static lv_obj_t *quality_pills[QUALITY_COUNT];
+static lv_obj_t *scrobble_switch;
+static int settings_index = -1; // the saved server the page is for
+
+static bool settings_account(subsonic_account_t *out) {
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	if (settings_index < 0 || settings_index >= n) {
+		return false;
+	}
+	*out = list[settings_index];
+	return true;
+}
 
 static void quality_refresh(void) {
-	int current = subsonic_get_format();
+	subsonic_account_t a;
+	bool known = settings_account(&a);
+	int current = known ? a.format : subsonic_get_format();
 	for (int i = 0; i < QUALITY_COUNT; i++) {
 		if (!quality_pills[i]) {
 			continue;
@@ -2376,138 +2401,90 @@ static void quality_refresh(void) {
 		lv_obj_set_style_text_color(lv_obj_get_child(quality_pills[i], 0), on ? lv_color_white() : theme()->text_primary,
 									0);
 	}
+	if (scrobble_switch) {
+		lv_obj_set_state(scrobble_switch, LV_STATE_CHECKED, !known || a.scrobble);
+	}
 }
 
 static void quality_pick_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
 	}
-	subsonic_set_format((int)(intptr_t)lv_event_get_user_data(e));
+	subsonic_account_t a;
+	if (settings_account(&a)) {
+		subsonic_account_settings(settings_index, (int)(intptr_t)lv_event_get_user_data(e), a.scrobble);
+	}
 	quality_refresh();
 }
 
-static void do_logout(void *user) {
-	(void)user;
-	subsonic_logout();
-	// And the tracks downloaded for that account are of no use to anyone, nor
-	// the covers of its lists. Another saved server, if there is one, is in use
-	// now.
-	account_changed();
-	toast_success("signed_out");
+static void scrobble_cb(lv_event_t *e) {
+	(void)e;
+	subsonic_account_t a;
+	if (settings_account(&a)) {
+		subsonic_account_settings(settings_index, a.format, lv_obj_has_state(scrobble_switch, LV_STATE_CHECKED));
+	}
 }
 
-static void logout_cb(lv_event_t *e) {
-	(void)e;
-	// Only the question. The downloaded tracks do go away, but they are
-	// transient files the user never put there and does not know they have:
-	// mentioning it here would make them weigh a decision that is not theirs.
-	char message[160];
-	snprintf(message, sizeof(message), tr("sign_out_confirm_note"), subsonic_display_name());
-	confirm_show("navidrome_sign_out", message, "leave", do_logout, NULL);
+static void do_remove(void *user) {
+	int index = (int)(intptr_t)user;
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	if (index < 0 || index >= n) {
+		return;
+	}
+	bool was_active = list[index].active;
+	subsonic_account_remove(index);
+	if (was_active) {
+		// Its downloads and covers go; another saved server, if there is one,
+		// is in use now.
+		account_changed();
+	} else {
+		servers_refresh();
+	}
+	switch_screen_return_to(navidrome_screen);
+	toast_success("navidrome_removed");
 }
 
-static void open_settings_cb(lv_event_t *e) {
+static void ask_remove(int index) {
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	if (index < 0 || index >= n) {
+		return;
+	}
+	// Only the question: the downloaded tracks do go too, but they are
+	// transient files the user never put there.
+	char message[256];
+	snprintf(message, sizeof(message), tr("navidrome_remove_note"), list[index].label);
+	confirm_show("navidrome_remove_server", message, "remove", do_remove, (void *)(intptr_t)index);
+}
+
+static void remove_cb(lv_event_t *e) {
 	(void)e;
+	ask_remove(settings_index);
+}
+
+static void settings_open(int index) {
+	settings_index = index;
+	subsonic_account_t a;
+	if (!settings_account(&a)) {
+		return;
+	}
+	char name[64];
+	account_title(&a, name, sizeof(name));
+	lv_label_set_text(qsettings_title, name);
 	quality_refresh();
-	servers_refresh();
 	switch_screen(qsettings_screen);
 }
 
-// The servers signed in to, the one in use ticked: a tap uses another, "Add
-// a server" signs in to one more. Built again each time the page opens and
-// after every change, since the list is the config's.
-static lv_obj_t *servers_box;
-
-// After the account in use changed: what was downloaded or drawn for the old
-// one goes, and every page follows the new one.
-static void account_changed(void) {
-	subsoniccache_clear();
-	qobuzart_clear();
-	navidromepage_name_refresh();
-	rebuild_home();
-	servers_refresh();
-}
-
-static void server_pick_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
+// The gear on a server's page: that server's settings.
+static void open_settings_cb(lv_event_t *e) {
+	(void)e;
 	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
 	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
-	if (index < 0 || index >= n || list[index].active) {
-		return;
-	}
-	if (subsonic_account_use(index)) {
-		account_changed();
-		toast_success("navidrome_switched");
-	}
-}
-
-static void open_login_new_cb(lv_event_t *e);
-
-static void servers_refresh(void) {
-	if (!servers_box) {
-		return;
-	}
-	lv_obj_clean(servers_box);
-	lv_obj_t *name = lv_label_create(servers_box);
-	lv_label_set_text(name, tr("navidrome_servers"));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
-	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
-	for (int i = 0; i <= n; i++) {
-		bool add = i == n; // the last row signs in to one more
-		lv_obj_t *row = lv_btn_create(servers_box);
-		lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-		lv_obj_set_style_min_height(row, 60, 0);
-		lv_obj_set_style_pad_ver(row, 8, 0);
-		lv_obj_set_style_pad_hor(row, 12, 0);
-		lv_obj_set_style_radius(row, 10, 0);
-		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		lv_obj_set_style_pad_column(row, 10, 0);
-		lv_obj_add_event_cb(row, add ? open_login_new_cb : server_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-		lv_obj_t *col = lv_obj_create(row);
-		lv_obj_remove_style_all(col);
-		lv_obj_set_flex_grow(col, 1);
-		lv_obj_set_height(col, LV_SIZE_CONTENT);
-		lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_clickable(col, false);
-		lv_obj_set_event_bubble(col, true);
-
-		lv_obj_t *label = lv_label_create(col);
-		lv_obj_set_width(label, lv_pct(100));
-		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-		lv_obj_set_style_text_font(label, &font_ui_22, 0);
-		if (add) {
-			lv_label_set_text(label, tr("navidrome_add_server"));
-			lv_obj_set_style_text_color(label, theme()->accent, 0);
-			continue;
-		}
-		lv_label_set_text(label, list[i].label);
-		lv_obj_add_style(label, &theme_style_text, 0);
-
-		char kind[48];
-		server_name(list[i].kind, kind, sizeof(kind));
-		lv_obj_t *what = lv_label_create(col);
-		lv_label_set_text(what, kind[0] ? kind : tr("navidrome"));
-		lv_obj_add_style(what, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(what, &font_ui_18, 0);
-
+	for (int i = 0; i < n; i++) {
 		if (list[i].active) {
-			lv_obj_t *check = lv_image_create(row);
-			lv_image_set_src(check, &icon_check);
-			lv_obj_set_style_image_recolor(check, theme()->accent, 0);
-			lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
-			lv_obj_set_clickable(check, false);
+			settings_open(i);
+			return;
 		}
 	}
 }
@@ -2515,6 +2492,7 @@ static void servers_refresh(void) {
 static void build_settings_page(gui_config_t *cfg) {
 	qsettings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(qsettings_screen, cfg, "navidrome_settings");
+	qsettings_title = settingsrow_page_title(qsettings_screen);
 
 	// Quality: a card with the name on top and the four pills below, exactly
 	// like "DSD output" or "Replay gain" on the Music page.
@@ -2568,25 +2546,225 @@ static void build_settings_page(gui_config_t *cfg) {
 		quality_pills[i] = btn;
 	}
 
-	servers_box = lv_obj_create(container);
-	lv_obj_set_width(servers_box, lv_pct(100));
-	lv_obj_set_height(servers_box, LV_SIZE_CONTENT);
-	lv_obj_add_style(servers_box, &theme_style_card, 0);
-	lv_obj_set_style_radius(servers_box, 12, 0);
-	lv_obj_set_style_border_width(servers_box, 0, 0);
-	lv_obj_set_style_shadow_width(servers_box, 0, 0);
-	lv_obj_set_style_pad_all(servers_box, 20, 0);
-	lv_obj_set_style_pad_row(servers_box, 6, 0);
-	lv_obj_set_scrollable(servers_box, false);
-	lv_obj_set_event_bubble(servers_box, true);
-	lv_obj_set_flex_flow(servers_box, LV_FLEX_FLOW_COLUMN);
-	servers_refresh();
-
-	settingsrow_action(container, "navidrome_sign_out", logout_cb, NULL);
+	settingsrow_toggle(container, "navidrome_scrobble", &scrobble_switch, scrobble_cb);
+	settingsrow_action(container, "navidrome_remove_server", remove_cb, NULL);
 
 	quality_refresh();
 	theme_register_refresh(quality_refresh);
 	switcher_attach_back_gesture(qsettings_screen);
+}
+
+// ---------------------------------------------------------------------------
+// The servers: the page the Subsonic tile opens
+//
+// Every server signed in to, with its logo and its ⋮ (settings, remove), and
+// "Add new server" last, which asks which product first. A tap opens the
+// server's own page: Albums, Recently added and the rest.
+// ---------------------------------------------------------------------------
+
+#define ROW_LOGO_PX 60
+
+static lv_obj_t *servers_container;
+static lv_obj_t *browse_screen;
+static lv_obj_t *browse_title;
+static lv_obj_t *types_screen;
+
+// After the account in use changed: what was downloaded or drawn for the old
+// one goes, and the pages follow the new one.
+static void account_changed(void) {
+	subsoniccache_clear();
+	qobuzart_clear();
+	rebuild_home();
+	servers_refresh();
+}
+
+// The server in use's page, named after it.
+static void browse_open(void) {
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	char name[64] = "";
+	for (int i = 0; i < n; i++) {
+		if (list[i].active) {
+			account_title(&list[i], name, sizeof(name));
+		}
+	}
+	lv_label_set_text(browse_title, name[0] ? name : tr("navidrome"));
+	rebuild_home();
+	switch_screen(browse_screen);
+}
+
+static void server_open_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	if (index < 0 || index >= n) {
+		return;
+	}
+	if (!list[index].active) {
+		if (!subsonic_account_use(index)) {
+			return;
+		}
+		account_changed();
+	}
+	browse_open();
+}
+
+static int menu_server = -1; // the row whose ⋮ opened the menu
+static void menu_settings_action(void *user) {
+	(void)user;
+	settings_open(menu_server);
+}
+static void menu_remove_action(void *user) {
+	(void)user;
+	ask_remove(menu_server);
+}
+
+static void server_menu_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	menu_server = (int)(intptr_t)lv_event_get_user_data(e);
+	popover_item_t items[] = {
+		{"navidrome_settings", menu_settings_action, NULL, false},
+		{"navidrome_remove_server", menu_remove_action, NULL, false},
+	};
+	popover_show(lv_event_get_current_target(e), items, 2);
+}
+
+static void types_open_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	(void)e;
+	switch_screen(types_screen);
+}
+
+// A row of the list or of the picker: a logo (NULL: a + on the accent), a name,
+// a line under it, and for a saved server its ⋮.
+static lv_obj_t *server_row(lv_obj_t *parent, const lv_image_dsc_t *logo, const char *name, const char *line, lv_event_cb_t cb, int index, bool menu) {
+	lv_obj_t *row = lv_obj_create(parent);
+	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_add_style(row, &theme_style_card, 0);
+	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_radius(row, 12, 0);
+	lv_obj_set_style_border_width(row, 0, 0);
+	lv_obj_set_style_shadow_width(row, 0, 0);
+	lv_obj_set_style_pad_ver(row, 12, 0);
+	lv_obj_set_style_pad_left(row, 14, 0);
+	lv_obj_set_style_pad_right(row, menu ? 4 : 14, 0);
+	lv_obj_set_style_pad_column(row, 14, 0);
+	lv_obj_set_scrollable(row, false);
+	lv_obj_set_clickable(row, true);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+
+	if (logo) {
+		lv_obj_t *img = lv_image_create(row);
+		lv_image_set_src(img, logo);
+		lv_obj_set_size(img, ROW_LOGO_PX, ROW_LOGO_PX);
+		lv_image_set_inner_align(img, LV_IMAGE_ALIGN_CENTER);
+		lv_image_set_scale(img, (uint32_t)(256 * ROW_LOGO_PX / 96));
+		lv_obj_set_clickable(img, false);
+	} else {
+		lv_obj_t *disc = lv_obj_create(row);
+		lv_obj_remove_style_all(disc);
+		lv_obj_set_size(disc, ROW_LOGO_PX, ROW_LOGO_PX);
+		lv_obj_set_style_radius(disc, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(disc, theme()->accent, 0);
+		lv_obj_set_style_bg_opa(disc, LV_OPA_COVER, 0);
+		lv_obj_set_clickable(disc, false);
+		lv_obj_t *plus = lv_image_create(disc);
+		lv_image_set_src(plus, &icon_plus);
+		lv_obj_set_style_image_recolor(plus, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor_opa(plus, LV_OPA_COVER, 0);
+		lv_obj_center(plus);
+	}
+
+	lv_obj_t *col = lv_obj_create(row);
+	lv_obj_remove_style_all(col);
+	lv_obj_set_flex_grow(col, 1);
+	lv_obj_set_height(col, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(col, 2, 0);
+	lv_obj_set_clickable(col, false);
+	lv_obj_t *title = lv_label_create(col);
+	lv_obj_set_width(title, lv_pct(100));
+	lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+	lv_label_set_text(title, name);
+	lv_obj_add_style(title, &theme_style_text, 0);
+	lv_obj_set_style_text_font(title, &font_ui_24, 0);
+	if (line && line[0]) {
+		lv_obj_t *under = lv_label_create(col);
+		lv_obj_set_width(under, lv_pct(100));
+		lv_label_set_long_mode(under, LV_LABEL_LONG_DOT);
+		lv_label_set_text(under, line);
+		lv_obj_add_style(under, &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(under, &font_ui_18, 0);
+	}
+
+	if (menu) {
+		lv_obj_t *dots = lv_btn_create(row);
+		lv_obj_set_size(dots, 52, 52);
+		lv_obj_set_style_bg_opa(dots, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_width(dots, 0, 0);
+		lv_obj_set_style_shadow_width(dots, 0, 0);
+		lv_obj_set_event_bubble(dots, false);
+		lv_obj_add_event_cb(dots, server_menu_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+		lv_obj_t *glyph = lv_image_create(dots);
+		lv_image_set_src(glyph, &icon_ellipsis_vertical);
+		lv_obj_add_style(glyph, &theme_style_icon, 0);
+		lv_obj_center(glyph);
+	}
+	return row;
+}
+
+static void servers_refresh(void) {
+	if (!servers_container) {
+		return;
+	}
+	lv_obj_clean(servers_container);
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	for (int i = 0; i < n; i++) {
+		char name[64];
+		account_title(&list[i], name, sizeof(name));
+		server_row(servers_container, SERVER_TYPES[server_type_of(&list[i])].icon, name, list[i].label, server_open_cb, i, true);
+	}
+	server_row(servers_container, NULL, tr("navidrome_add_server"), NULL, types_open_cb, 0, false);
+	if (n == 0) {
+		lv_obj_t *note = lv_label_create(servers_container);
+		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+		lv_obj_set_width(note, lv_pct(100));
+		lv_obj_add_style(note, &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(note, &font_ui_20, 0);
+		lv_obj_set_style_pad_top(note, 8, 0);
+		lv_label_set_text(note, tr("navidrome_about"));
+	}
+}
+
+static void servers_loaded_cb(lv_event_t *e) {
+	(void)e;
+	servers_refresh();
+}
+
+static void type_pick_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	login_open((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void build_types_page(gui_config_t *cfg) {
+	types_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(types_screen, cfg, "navidrome_add_server");
+	for (int t = 0; t < SERVER_TYPE_COUNT; t++) {
+		server_row(container, SERVER_TYPES[t].icon, SERVER_TYPES[t].name ? SERVER_TYPES[t].name : tr("navidrome_other_server"), SERVER_TYPES[t].via ? tr(SERVER_TYPES[t].via) : NULL, type_pick_cb, t, false);
+	}
+	switcher_attach_back_gesture(types_screen);
 }
 
 static void simple_job_cb(lv_event_t *e) {
@@ -2659,7 +2837,7 @@ static void rebuild_home(void) {
 
 	if (!subsonic_logged_in()) {
 		update_corner_buttons();
-		settingsrow_add(home_container, "sign_in", NULL, open_login_cb, NULL);
+		settingsrow_add(home_container, "navidrome_add_server", NULL, types_open_cb, NULL);
 		lv_obj_t *note = lv_label_create(home_container);
 		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(note, lv_pct(100));
@@ -2735,21 +2913,30 @@ static void build_list_page(gui_config_t *cfg) {
 }
 
 void navidromepage_init(gui_config_t *cfg) {
-	navidromepage_name_refresh(); // before anything is built under the name
-
+	// The list of servers, which the tile opens.
 	navidrome_screen = lv_obj_create(NULL);
-	home_container = settingsrow_page(navidrome_screen, cfg, "navidrome");
+	servers_container = settingsrow_page(navidrome_screen, cfg, "navidrome");
+	lv_obj_add_event_cb(navidrome_screen, servers_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	switcher_attach_back_gesture(navidrome_screen);
+	player_sheet_attach_drag(navidrome_screen, true);
+	player_sheet_attach_drag(servers_container, true);
+
+	// A server's own page, named after it when it opens.
+	browse_screen = lv_obj_create(NULL);
+	home_container = settingsrow_page(browse_screen, cfg, "navidrome");
+	browse_title = settingsrow_page_title(browse_screen);
 
 	// Two buttons top right, like the Music gear: settings and search. The title
 	// must be told the corner is taken, otherwise its text runs under them.
-	settingsrow_title_corner_slots(settingsrow_page_title(navidrome_screen), cfg, 2);
-	settings_btn = corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
-	search_btn = corner_button(cfg, 1, &icon_search, open_search_cb);
+	settingsrow_title_corner_slots(browse_title, cfg, 2);
+	settings_btn = corner_button(browse_screen, cfg, 0, &icon_music_settings, open_settings_cb);
+	search_btn = corner_button(browse_screen, cfg, 1, &icon_search, open_search_cb);
 
 	build_list_page(cfg);
 	build_search_page(cfg);
 	build_settings_page(cfg);
 	build_login_page(cfg);
+	build_types_page(cfg);
 	build_busy_layer();
 	subsoniccache_set_slow_start_cb(on_slow_start);
 	device_state_add_prepare_cb(navidrome_prepare_track);
@@ -2766,9 +2953,10 @@ void navidromepage_init(gui_config_t *cfg) {
 
 	subsoniccache_set_root(storage_sd_root());
 	rebuild_home();
+	servers_refresh();
 
-	lv_obj_add_event_cb(navidrome_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	switcher_attach_back_gesture(navidrome_screen);
-	player_sheet_attach_drag(navidrome_screen, true);
+	lv_obj_add_event_cb(browse_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	switcher_attach_back_gesture(browse_screen);
+	player_sheet_attach_drag(browse_screen, true);
 	player_sheet_attach_drag(home_container, true);
 }

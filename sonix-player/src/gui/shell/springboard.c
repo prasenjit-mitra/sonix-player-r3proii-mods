@@ -169,7 +169,7 @@ static const sb_app_t APPS[] = {
 	{"qob", "qobuz", &icon_sb_qobuz, &icon_sbm_qobuz, &qobuz_screen, NULL},
 	{"rad", "radio", &icon_sb_radio, &icon_sbm_radio, &radiopage_screen, NULL},
 	{"pod", "podcasts", &icon_sb_podcast, &icon_sbm_podcast, &podcast_screen, NULL},
-	{"nav", "navidrome", &icon_sb_navidrome, &icon_sbm_navidrome, &navidrome_screen, NULL},
+	{"nav", "navidrome", &icon_sb_server, &icon_sbm_server, &navidrome_screen, NULL},
 	{"abk", "audiobooks", &icon_sb_audiobooks, &icon_sbm_audiobooks, &audiobooks_screen, NULL},
 	{"bk", "books", &icon_sb_books, &icon_sbm_books, NULL, ebookpage_open},
 	{"fil", "file_explorer", &icon_sb_file_explorer, &icon_sbm_file_explorer, NULL, filespage_open},

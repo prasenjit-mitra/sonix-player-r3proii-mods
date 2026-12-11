@@ -89,10 +89,4 @@ void lang_display_name(const char *name, char *out, size_t size);
 // file could not be read, in which case nothing changed.
 bool lang_set(const char *name);
 
-// The text for `key` from now on, whatever the language says: for a name only
-// known at run time (the Subsonic tile is called after the server it talks to).
-// Labels already showing the old text change with it, as on a language switch.
-// NULL or "" goes back to the language's own text. On the interface thread.
-void lang_set_override(const char *key, const char *text);
-
 #endif /* LANG_H */

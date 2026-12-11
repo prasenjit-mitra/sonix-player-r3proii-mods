@@ -34,6 +34,7 @@ static char display_name[SUBSONIC_NAME_MAX + 64];
 static char server_kind[32];
 static pthread_mutex_t kind_lock = PTHREAD_MUTEX_INITIALIZER;
 static int format = SUBSONIC_FORMAT_ORIGINAL;
+static bool scrobble_on = true; // the account in use sends what is played
 
 static __thread char last_error[256];
 
@@ -104,6 +105,9 @@ typedef struct {
 	char user[sizeof(user)];
 	char secret[2 * sizeof(password) + 1];
 	char kind[sizeof(server_kind)];
+	char type[24]; // the product chosen when it was added: "navidrome", "jellyfin"... "" other
+	int format;	   // SUBSONIC_FORMAT_*
+	bool scrobble;
 } account_t;
 
 static void account_key(char *out, size_t size, int i, const char *field) { snprintf(out, size, "a%d_%s", i, field); }
@@ -121,6 +125,15 @@ static int accounts_read(account_t *out) {
 		snprintf(out[i].secret, sizeof(out[i].secret), "%s", config_get("subsonic", key, ""));
 		account_key(key, sizeof(key), i, "kind");
 		snprintf(out[i].kind, sizeof(out[i].kind), "%s", config_get("subsonic", key, ""));
+		account_key(key, sizeof(key), i, "type");
+		snprintf(out[i].type, sizeof(out[i].type), "%s", config_get("subsonic", key, ""));
+		account_key(key, sizeof(key), i, "format");
+		out[i].format = (int)config_get_int("subsonic", key, SUBSONIC_FORMAT_ORIGINAL);
+		if (out[i].format < SUBSONIC_FORMAT_ORIGINAL || out[i].format > SUBSONIC_FORMAT_MP3_192) {
+			out[i].format = SUBSONIC_FORMAT_ORIGINAL;
+		}
+		account_key(key, sizeof(key), i, "scrobble");
+		out[i].scrobble = config_get_bool("subsonic", key, true);
 	}
 	return n;
 }
@@ -129,15 +142,19 @@ static void accounts_write(const account_t *a, int n) {
 	int before = (int)config_get_int("subsonic", "accounts", 0);
 	char key[32];
 	for (int i = 0; i < SUBSONIC_ACCOUNTS_MAX && (i < n || i < before); i++) {
-		static const char *const FIELDS[] = {"server", "user", "secret", "kind"};
-		for (int f = 0; f < 4; f++) {
+		static const char *const FIELDS[] = {"server", "user", "secret", "kind", "type"};
+		for (int f = 0; f < 5; f++) {
 			const char *value = "";
 			if (i < n) {
-				value = f == 0 ? a[i].server : f == 1 ? a[i].user : f == 2 ? a[i].secret : a[i].kind;
+				value = f == 0 ? a[i].server : f == 1 ? a[i].user : f == 2 ? a[i].secret : f == 3 ? a[i].kind : a[i].type;
 			}
 			account_key(key, sizeof(key), i, FIELDS[f]);
 			config_set("subsonic", key, value);
 		}
+		account_key(key, sizeof(key), i, "format");
+		config_set_int("subsonic", key, i < n ? a[i].format : SUBSONIC_FORMAT_ORIGINAL);
+		account_key(key, sizeof(key), i, "scrobble");
+		config_set_bool("subsonic", key, i < n ? a[i].scrobble : true);
 	}
 	config_set_int("subsonic", "accounts", n);
 	config_save();
@@ -167,6 +184,9 @@ static void account_keep_current(void) {
 			n--;
 		}
 		at = n++;
+		memset(&list[at], 0, sizeof(list[at]));
+		list[at].format = format;
+		list[at].scrobble = true;
 	}
 	snprintf(list[at].server, sizeof(list[at].server), "%s", server);
 	snprintf(list[at].user, sizeof(list[at].user), "%s", user);
@@ -191,10 +211,16 @@ static void account_load(const account_t *a) {
 	config_set("subsonic", "user", user);
 	config_set("subsonic", "secret", a->secret);
 	config_set("subsonic", "kind", a->kind);
+	format = a->format;
+	scrobble_on = a->scrobble;
+	config_set_int("subsonic", "format", format);
 	config_save();
 	make_display_name();
 	known_clear(); // another server's ids
 }
+
+// The index of the account in use in `list`, -1 for none.
+static int active_index(const account_t *list, int n) { return subsonic_logged_in() ? accounts_find(list, n, server, user) : -1; }
 
 int subsonic_accounts(subsonic_account_t *out, int max) {
 	account_t list[SUBSONIC_ACCOUNTS_MAX];
@@ -205,6 +231,9 @@ int subsonic_accounts(subsonic_account_t *out, int max) {
 		host = host ? host + 3 : list[i].server;
 		snprintf(out[got].label, sizeof(out[got].label), "%s @ %s", list[i].user, host);
 		snprintf(out[got].kind, sizeof(out[got].kind), "%s", list[i].kind);
+		snprintf(out[got].type, sizeof(out[got].type), "%s", list[i].type);
+		out[got].format = list[i].format;
+		out[got].scrobble = list[i].scrobble;
 		out[got].active = subsonic_logged_in() && strcmp(list[i].server, server) == 0 && strcmp(list[i].user, user) == 0;
 		got++;
 	}
@@ -222,6 +251,49 @@ bool subsonic_account_use(int index) {
 	return subsonic_logged_in();
 }
 
+bool subsonic_account_settings(int index, int fmt, bool scrobble) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	if (index < 0 || index >= n || fmt < SUBSONIC_FORMAT_ORIGINAL || fmt > SUBSONIC_FORMAT_MP3_192) {
+		return false;
+	}
+	list[index].format = fmt;
+	list[index].scrobble = scrobble;
+	accounts_write(list, n);
+	if (index == active_index(list, n)) {
+		format = fmt;
+		scrobble_on = scrobble;
+		config_set_int("subsonic", "format", format);
+		config_save();
+	}
+	return true;
+}
+
+void subsonic_set_active_type(const char *type) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	int at = active_index(list, n);
+	if (at >= 0) {
+		snprintf(list[at].type, sizeof(list[at].type), "%s", type ? type : "");
+		accounts_write(list, n);
+	}
+}
+
+bool subsonic_account_remove(int index) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	if (index < 0 || index >= n) {
+		return false;
+	}
+	if (index == active_index(list, n)) {
+		subsonic_logout(); // forgets it, and moves to the next one if any
+		return true;
+	}
+	memmove(list + index, list + index + 1, (size_t)(n - index - 1) * sizeof(list[0]));
+	accounts_write(list, n - 1);
+	return true;
+}
+
 void subsonic_init(void) {
 	snprintf(server, sizeof(server), "%s", config_get("subsonic", "server", ""));
 	snprintf(user, sizeof(user), "%s", config_get("subsonic", "user", ""));
@@ -234,6 +306,13 @@ void subsonic_init(void) {
 		make_display_name();
 		snprintf(server_kind, sizeof(server_kind), "%s", config_get("subsonic", "kind", ""));
 		account_keep_current(); // a build before the list kept just this one
+		account_t list[SUBSONIC_ACCOUNTS_MAX];
+		int n = accounts_read(list);
+		int at = active_index(list, n);
+		if (at >= 0) {
+			format = list[at].format;
+			scrobble_on = list[at].scrobble;
+		}
 	}
 	printf("subsonic: %s\n", subsonic_logged_in() ? "saved account" : "no account");
 }
@@ -251,6 +330,13 @@ void subsonic_set_format(int wanted) {
 	format = wanted;
 	config_set_int("subsonic", "format", format);
 	config_save();
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	int at = active_index(list, n);
+	if (at >= 0) {
+		list[at].format = wanted;
+		accounts_write(list, n);
+	}
 }
 
 void subsonic_server_kind(char *out, size_t size) {
@@ -798,6 +884,9 @@ static bool simple_call(const char *method, const char *params) {
 }
 
 bool subsonic_scrobble(const char *track_sid, bool submission) {
+	if (!scrobble_on) {
+		return true; // switched off for this server: nothing to tell it
+	}
 	char id_enc[3 * SUBSONIC_ID_MAX];
 	char params[3 * SUBSONIC_ID_MAX + 32];
 	http_url_encode(track_sid ? track_sid : "", id_enc, sizeof(id_enc));

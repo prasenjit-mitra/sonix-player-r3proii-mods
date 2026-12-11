@@ -98,11 +98,21 @@ void subsonic_logout(void);
 typedef struct {
 	char label[SUBSONIC_NAME_MAX + 64]; // "user @ host"
 	char kind[32];						// as subsonic_server_kind(), "" unknown
+	char type[24];						// the product picked when adding it, "" other
+	int format;							// SUBSONIC_FORMAT_*, this server's own
+	bool scrobble;						// plays are sent to it
 	bool active;						// the one in use
 } subsonic_account_t;
 int subsonic_accounts(subsonic_account_t *out, int max);
 // Uses saved account `index` from now on, without asking the server anything.
 bool subsonic_account_use(int index);
+// A saved server's own settings: the download quality and whether plays are
+// sent to it. Take effect at once when it is the one in use.
+bool subsonic_account_settings(int index, int format, bool scrobble);
+// Forgets saved server `index`; for the one in use, as subsonic_logout().
+bool subsonic_account_remove(int index);
+// The product the server in use was added as ("navidrome", "jellyfin"...).
+void subsonic_set_active_type(const char *type);
 // What the signed-in server says it is, in lower case ("navidrome", "gonic",
 // "airsonic-advanced"...), or "" when it does not say or nobody is signed in.
 void subsonic_server_kind(char *out, size_t size);

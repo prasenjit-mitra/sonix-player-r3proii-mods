@@ -12,9 +12,6 @@
 // subsoniccache.h.
 void navidromepage_init(gui_config_t *cfg);
 
-// Names the tile, the menu entry and the page after the signed-in server, and
-// gives the tile Navidrome's icon or a neutral one. Cheap when nothing changed.
-void navidromepage_name_refresh(void);
 
 // The main page, for the streaming grid.
 extern lv_obj_t *navidrome_screen;

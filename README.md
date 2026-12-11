@@ -45,6 +45,9 @@ Sonix's release image, and checks the result before writing it.
   GPL-3.0. This fork is GPL-3.0 too.
 - The horizontal Cover Flow is inspired by [Compás Player](https://github.com/Starnished66/compas-player)
   (GPL-3.0), and its projection and layout maths are ported from it.
+- Server logos: Jellyfin, Emby, Plex and Nextcloud from [Simple Icons](https://simpleicons.org)
+  (CC0), Navidrome redrawn from [its own logo](https://github.com/navidrome/navidrome). The names
+  and logos are their owners' trademarks, used only to show which server is which.
 - [Noto Sans Devanagari](https://fonts.google.com/noto/specimen/Noto+Sans+Devanagari), SIL Open
   Font License 1.1 ([r3proii-mods/licenses](r3proii-mods/licenses)).
 
