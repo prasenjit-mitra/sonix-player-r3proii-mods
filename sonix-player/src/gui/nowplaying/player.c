@@ -1617,12 +1617,23 @@ static bool lyrics_has_words(void) { return lyrics_loaded && lyrics_cur.count > 
 // The lyrics of the file playing, read on a thread of their own as soon as it
 // starts: the tags of a FLAC are read whole, pictures included, and that is
 // not the interface's to wait for. Asked again only when the file changes.
+static void lyrics_put_away_now(void);
+static uint32_t sheet_opened_at; // lv_tick of the last player_sheet_open()
+#define LYRICS_PICK_MS 2500		 // a new song this soon after the player opened was picked
+
 static void lyrics_request(const device_state_t *state) {
 	if (!state->current_file[0] || !playing_local_file(state)) {
 		return;
 	}
 	if (strcmp(state->current_file, lyrics_path) == 0) {
 		return;
+	}
+	// A song somebody picked opens on its cover: the words stay up only for the
+	// songs that follow on while the player is being watched (the queue playing
+	// on, or next). Picked means the player was away when it changed, or had
+	// only just come up for it.
+	if (lyrics_wanted && lyrics_path[0] && (!sheet_open || lv_tick_elaps(sheet_opened_at) < LYRICS_PICK_MS)) {
+		lyrics_put_away_now();
 	}
 	snprintf(lyrics_path, sizeof(lyrics_path), "%s", state->current_file);
 	lyrics_free(&lyrics_cur);
@@ -1995,6 +2006,18 @@ static void lyrics_slide_to(int32_t progress) {
 	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
 	lv_anim_set_completed_cb(&a, lyrics_slid_cb);
 	lv_anim_start(&a);
+}
+
+// Down at once, and forgotten: the next song opens on its cover.
+static void lyrics_put_away_now(void) {
+	lyrics_wanted = false;
+	lyrics_allowed = false;
+	lyrics_now = false;
+	if (lyrics_pane) {
+		lv_anim_delete(lyrics_pane, lyrics_progress_exec);
+		lyrics_progress_apply(0);
+		lyrics_fade(true);
+	}
 }
 
 // The head's place: Studio's, between the chevron and the right edge.
@@ -4991,6 +5014,7 @@ void player_sheet_open(bool animate) {
 		// Remember the opener: leaving the player must always land back here,
 		// whatever the pages under the sheet did in the meantime.
 		sheet_under = lv_screen_active();
+		sheet_opened_at = lv_tick_get();
 	}
 	sheet_open = true;
 	smooth_timer_sync();
@@ -5034,7 +5058,12 @@ void player_sheet_close(bool animate) {
 	back_btn_player_mode(false);
 	lyrics_screen_hold_update();
 	topbar_set_over_artwork(false, false);
-	topbar_set_hidden(false);
+	// Only a sheet that was open had put the bar away. A tap that never opened
+	// it lands here too, and must leave the bar as the page has it (the home
+	// screen hides it while being edited).
+	if (was_open) {
+		topbar_set_hidden(false);
+	}
 	// The tab does not travel with the page: coming back to a player with a
 	// panel hanging open is not what leaving it looked like.
 
