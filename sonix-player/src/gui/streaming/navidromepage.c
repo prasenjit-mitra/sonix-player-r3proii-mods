@@ -7,6 +7,7 @@
 #include <malloc.h>
 
 #include "src/gui/shell/confirm.h"
+#include "src/gui/streaming/downloadspage.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -26,6 +27,7 @@
 #include "src/system/playback/playlist.h"
 #include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/subsoniccache.h"
+#include "src/system/streaming/subsonicdl.h"
 #include "src/system/streaming/streamturn.h"
 #include "src/system/device/system.h"
 #include "src/system/core/utils.h"
@@ -161,6 +163,11 @@ static void busy_hide(void) {
 	}
 }
 
+static void busy_hide_async(void *user) {
+	(void)user;
+	busy_hide();
+}
+
 static void busy_show(const char *text) {
 	(void)text;
 	if (!busy_layer) {
@@ -235,6 +242,7 @@ typedef enum {
 	ROW_MENU_ALBUM_ADD,
 	ROW_MENU_ALBUM_REMOVE,
 	ROW_MENU_PLAYLIST_DELETE,
+	ROW_MENU_PLAYLIST, // a playlist: download it
 } row_menu_t;
 
 static row_menu_t row_menu_kind(job_kind_t kind) {
@@ -254,6 +262,8 @@ static row_menu_t row_menu_kind(job_kind_t kind) {
 		return ROW_MENU_ALBUM_REMOVE;
 	case JOB_ALBUM_LIST:
 		return ROW_MENU_ALBUM_ADD;
+	case JOB_USER_PLAYLISTS:
+		return ROW_MENU_PLAYLIST;
 	default:
 		return ROW_MENU_NONE;
 	}
@@ -435,6 +445,9 @@ static void do_track_playlist(void *user);
 static void do_track_rate(void *user);
 static void do_track_album(void *user);
 static void do_track_details(void *user);
+static void do_track_download(void *user);
+static void do_album_download(void *user);
+static void do_playlist_download(void *user);
 
 static void row_menu_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e); // the tap belongs to the menu, not to the row
@@ -464,14 +477,30 @@ static void row_menu_cb(lv_event_t *e) {
 			{"rate_track", do_track_rate, NULL, false},
 			{"show_album", do_track_album, NULL, false},
 			{"details", do_track_details, NULL, false},
+			{"navidrome_download", do_track_download, NULL, false},
 		};
 		// From the album's own list, "Show album" would open what is on screen.
 		int n = (int)(sizeof(items) / sizeof(items[0]));
 		if (list_kind == JOB_ALBUM_TRACKS) {
-			items[4] = items[5];
+			memmove(&items[4], &items[5], 2 * sizeof(items[0]));
 			n--;
 		}
 		popover_show(menu_anchor, items, n);
+		return;
+	}
+
+	if (kind == ROW_MENU_ALBUM_ADD || kind == ROW_MENU_ALBUM_REMOVE) {
+		bool starred = kind == ROW_MENU_ALBUM_REMOVE || result_albums[index].starred;
+		popover_item_t items[] = {
+			{starred ? "remove_from_favourites" : "medialist_add_to_favourites", starred ? ask_album_remove : do_album_add, NULL, false},
+			{"navidrome_download_album", do_album_download, NULL, false},
+		};
+		popover_show(menu_anchor, items, 2);
+		return;
+	}
+	if (kind == ROW_MENU_PLAYLIST) {
+		popover_item_t items[] = {{"navidrome_download_playlist", do_playlist_download, NULL, false}};
+		popover_show(menu_anchor, items, 1);
 		return;
 	}
 
@@ -2359,14 +2388,12 @@ static lv_obj_t *home_container;
 static lv_obj_t *settings_btn;
 static lv_obj_t *search_btn;
 
-#define QUALITY_COUNT 3
-static const int QUALITY_VALUES[QUALITY_COUNT] = {SUBSONIC_FORMAT_ORIGINAL, SUBSONIC_FORMAT_MP3_320,
-												  SUBSONIC_FORMAT_MP3_192};
-
-// Full names rather than shorthand: there is room in the menu, and "24/192"
-// alone does not tell anyone that a FLAC is behind it.
-static const char *const QUALITY_NAMES[QUALITY_COUNT] = {"navidrome_original", "navidrome_mp3_320",
-														  "navidrome_mp3_192"};
+// Auto or the original, whatever the library holds (FLAC, MP3, AAC...): Auto
+// plays the original too, and asks the server for a smaller stream only while
+// the network cannot keep up. Downloads are always the original.
+#define QUALITY_COUNT 2
+static const int QUALITY_VALUES[QUALITY_COUNT] = {SUBSONIC_FORMAT_AUTO, SUBSONIC_FORMAT_ORIGINAL};
+static const char *const QUALITY_NAMES[QUALITY_COUNT] = {"navidrome_auto", "navidrome_original"};
 
 // The two corner buttons: the gear (which opens the Qobuz settings) and the
 // magnifier. They appear only once signed in, because before that there is
@@ -2707,6 +2734,124 @@ static void build_pick_pages(gui_config_t *cfg) {
 	switcher_attach_back_gesture(newpl_screen);
 }
 
+// --- downloading for offline (subsonicdl.h) ----------------------------------
+
+// How the server in use is named in the downloads library.
+static void active_server_name(char *out, size_t size) {
+	out[0] = '\0';
+	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
+	for (int i = 0; i < n; i++) {
+		if (list[i].active) {
+			account_title(&list[i], out, size);
+		}
+	}
+}
+
+static void download_queued_async(void *user) {
+	int queued = (int)(intptr_t)user;
+	busy_hide();
+	if (queued < 0) {
+		gui_notify_popup(tr("download_no_card"));
+	} else {
+		toast_success(queued > 0 ? "navidrome_dl_queued" : "navidrome_dl_already");
+	}
+}
+
+static void do_track_download(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	char server[64];
+	active_server_name(server, sizeof(server));
+	subsonicdl_set_root(storage_sd_root());
+	int queued = subsonicdl_add(&result_tracks[menu_index], 1, SUBSONICDL_SONG, NULL, NULL, NULL, server, NULL);
+	download_queued_async((void *)(intptr_t)queued);
+}
+
+// An album or a playlist: its tracks are asked for on a thread, then queued.
+typedef struct {
+	bool playlist;
+	char id[SUBSONIC_ID_MAX];
+	char title[SUBSONIC_TITLE_MAX];
+	char artist[SUBSONIC_NAME_MAX];
+	char cover[SUBSONIC_URL_MAX];
+	char server[64];
+} set_job_t;
+
+static void *set_download_main(void *arg) {
+	set_job_t *job = arg;
+	subsonic_track_t *list = calloc(SUBSONIC_MAX_HELD, sizeof(*list));
+	int queued = -2;
+	if (list) {
+		int n = job->playlist ? subsonic_playlist_tracks(job->id, 0, list, SUBSONIC_MAX_HELD) : subsonic_album_tracks(job->id, 0, list, SUBSONIC_MAX_HELD);
+		if (n > 0) {
+			queued = subsonicdl_add(list, n, job->playlist ? SUBSONICDL_PLAYLIST : SUBSONICDL_ALBUM, job->id, job->title, job->artist, job->server, job->cover[0] ? job->cover : NULL);
+		}
+		free(list);
+	}
+	if (queued == -2) {
+		const char *why = subsonic_last_error();
+		snprintf(sync_message, sizeof(sync_message), "%s", why && why[0] ? why : tr("navidrome_cannot_reach"));
+		gui_post(busy_hide_async, NULL);
+		gui_post(sync_result_async, (void *)(intptr_t)0);
+	} else {
+		gui_post(download_queued_async, (void *)(intptr_t)queued);
+	}
+	free(job);
+	return NULL;
+}
+
+static void set_download(bool playlist) {
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	set_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	job->playlist = playlist;
+	if (playlist) {
+		const subsonic_playlist_t *p = &result_playlists[menu_index];
+		snprintf(job->id, sizeof(job->id), "%s", p->id_text);
+		snprintf(job->title, sizeof(job->title), "%s", p->name);
+		snprintf(job->artist, sizeof(job->artist), "%s", p->owner);
+		snprintf(job->cover, sizeof(job->cover), "%s", p->image);
+	} else {
+		const subsonic_album_t *a = &result_albums[menu_index];
+		snprintf(job->id, sizeof(job->id), "%s", a->id_text);
+		snprintf(job->title, sizeof(job->title), "%s", a->title);
+		snprintf(job->artist, sizeof(job->artist), "%s", a->artist);
+		snprintf(job->cover, sizeof(job->cover), "%s", a->cover);
+	}
+	active_server_name(job->server, sizeof(job->server));
+	subsonicdl_set_root(storage_sd_root());
+	busy_show("loading");
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, set_download_main, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		busy_hide();
+		free(job);
+	}
+}
+
+static void do_album_download(void *user) {
+	(void)user;
+	set_download(false);
+}
+
+static void do_playlist_download(void *user) {
+	(void)user;
+	set_download(true);
+}
+
+static void downloads_open_cb(lv_event_t *e) {
+	(void)e;
+	downloadspage_open();
+}
+
 // ---------------------------------------------------------------------------
 // A server's settings
 //
@@ -2888,6 +3033,13 @@ static void build_settings_page(gui_config_t *cfg) {
 
 		quality_pills[i] = btn;
 	}
+
+	lv_obj_t *auto_note = lv_label_create(card);
+	lv_label_set_long_mode(auto_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(auto_note, lv_pct(100));
+	lv_label_set_text(auto_note, tr("navidrome_auto_note"));
+	lv_obj_add_style(auto_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(auto_note, &font_ui_18, 0);
 
 	settingsrow_toggle(container, "navidrome_scrobble", &scrobble_switch, scrobble_cb);
 	settingsrow_action(container, "navidrome_remove_server", remove_cb, NULL);
@@ -3260,6 +3412,8 @@ void navidromepage_init(gui_config_t *cfg) {
 	// The list of servers, which the tile opens.
 	navidrome_screen = lv_obj_create(NULL);
 	servers_container = settingsrow_page(navidrome_screen, cfg, "navidrome");
+	// The downloads, top right: one library for every server, there without one.
+	corner_button(navidrome_screen, cfg, 0, &icon_download_circle, downloads_open_cb);
 	lv_obj_add_event_cb(navidrome_screen, servers_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(navidrome_screen);
 	player_sheet_attach_drag(navidrome_screen, true);
@@ -3283,6 +3437,7 @@ void navidromepage_init(gui_config_t *cfg) {
 	build_types_page(cfg);
 	build_tdetails_page(cfg);
 	build_pick_pages(cfg);
+	downloadspage_init(cfg);
 	build_busy_layer();
 	subsoniccache_set_slow_start_cb(on_slow_start);
 	device_state_add_prepare_cb(navidrome_prepare_track);

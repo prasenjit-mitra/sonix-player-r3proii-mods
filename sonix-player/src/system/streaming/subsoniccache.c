@@ -14,6 +14,7 @@
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
 #include "src/system/streaming/streamturn.h"
+#include "src/system/streaming/subsonic.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/lang.h"
 
@@ -954,6 +955,10 @@ bool subsoniccache_start(long track_id, const char *url, const char *mime, int d
 			}
 			printf("subsoniccache: %ld needs %.0f KB/s, the network gives %.0f -> starting with %ld KB of %ld\n", track_id,
 				   required / 1024, measured / 1024, want / 1024, d->total / 1024);
+			// What Auto goes by: a ".mp3" in the cache is the server's
+			// conversion (or an MP3 library, which is judged the same way).
+			const char *dot = strrchr(d->path, '.');
+			subsonic_note_link_speed(measured, required, dot && strcasecmp(dot, ".mp3") == 0);
 
 			// If the wait is measured in seconds, tell the user.
 			int wait_secs = (int)((want - d->done) / measured);

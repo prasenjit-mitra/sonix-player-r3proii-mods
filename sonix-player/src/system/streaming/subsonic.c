@@ -33,7 +33,7 @@ static char display_name[SUBSONIC_NAME_MAX + 64];
 // interface while the workers write it, hence the lock.
 static char server_kind[32];
 static pthread_mutex_t kind_lock = PTHREAD_MUTEX_INITIALIZER;
-static int format = SUBSONIC_FORMAT_ORIGINAL;
+static int format = SUBSONIC_FORMAT_AUTO;
 static bool scrobble_on = true; // the account in use sends what is played
 
 static __thread char last_error[256];
@@ -128,9 +128,9 @@ static int accounts_read(account_t *out) {
 		account_key(key, sizeof(key), i, "type");
 		snprintf(out[i].type, sizeof(out[i].type), "%s", config_get("subsonic", key, ""));
 		account_key(key, sizeof(key), i, "format");
-		out[i].format = (int)config_get_int("subsonic", key, SUBSONIC_FORMAT_ORIGINAL);
-		if (out[i].format < SUBSONIC_FORMAT_ORIGINAL || out[i].format > SUBSONIC_FORMAT_MP3_192) {
-			out[i].format = SUBSONIC_FORMAT_ORIGINAL;
+		out[i].format = (int)config_get_int("subsonic", key, SUBSONIC_FORMAT_AUTO);
+		if (out[i].format != SUBSONIC_FORMAT_ORIGINAL) {
+			out[i].format = SUBSONIC_FORMAT_AUTO; // the MP3 choices of before included
 		}
 		account_key(key, sizeof(key), i, "scrobble");
 		out[i].scrobble = config_get_bool("subsonic", key, true);
@@ -254,7 +254,7 @@ bool subsonic_account_use(int index) {
 bool subsonic_account_settings(int index, int fmt, bool scrobble) {
 	account_t list[SUBSONIC_ACCOUNTS_MAX];
 	int n = accounts_read(list);
-	if (index < 0 || index >= n || fmt < SUBSONIC_FORMAT_ORIGINAL || fmt > SUBSONIC_FORMAT_MP3_192) {
+	if (index < 0 || index >= n || fmt < SUBSONIC_FORMAT_ORIGINAL || fmt > SUBSONIC_FORMAT_AUTO) {
 		return false;
 	}
 	list[index].format = fmt;
@@ -298,9 +298,9 @@ void subsonic_init(void) {
 	snprintf(server, sizeof(server), "%s", config_get("subsonic", "server", ""));
 	snprintf(user, sizeof(user), "%s", config_get("subsonic", "user", ""));
 	unscramble(config_get("subsonic", "secret", ""), password, sizeof(password));
-	format = (int)config_get_int("subsonic", "format", SUBSONIC_FORMAT_ORIGINAL);
-	if (format < SUBSONIC_FORMAT_ORIGINAL || format > SUBSONIC_FORMAT_MP3_192) {
-		format = SUBSONIC_FORMAT_ORIGINAL;
+	format = (int)config_get_int("subsonic", "format", SUBSONIC_FORMAT_AUTO);
+	if (format != SUBSONIC_FORMAT_ORIGINAL) {
+		format = SUBSONIC_FORMAT_AUTO;
 	}
 	if (subsonic_logged_in()) {
 		make_display_name();
@@ -324,7 +324,7 @@ const char *subsonic_server(void) { return server; }
 int subsonic_get_format(void) { return format; }
 
 void subsonic_set_format(int wanted) {
-	if (wanted < SUBSONIC_FORMAT_ORIGINAL || wanted > SUBSONIC_FORMAT_MP3_192) {
+	if (wanted < SUBSONIC_FORMAT_ORIGINAL || wanted > SUBSONIC_FORMAT_AUTO) {
 		return;
 	}
 	format = wanted;
@@ -839,8 +839,35 @@ static bool playable_suffix(const char *s) {
 	return false;
 }
 
+// Auto's judgement of the network, from the downloads' starts: slow when an
+// original arrived at under one and a half times the speed it plays at, fast
+// again when even a converted stream came in at hi-res FLAC speed and more
+// (judging the original by the small MP3 would flip back and forth).
+#define LINK_ORIGINAL_MARGIN 1.5
+#define LINK_FAST_BYTES (600.0 * 1024)
+static volatile bool link_slow;
+
+void subsonic_note_link_speed(double measured, double required, bool converted) {
+	if (measured <= 0) {
+		return;
+	}
+	bool was = link_slow;
+	if (!converted && required > 0) {
+		link_slow = measured < required * LINK_ORIGINAL_MARGIN;
+	} else if (converted && measured >= LINK_FAST_BYTES) {
+		link_slow = false;
+	}
+	if (was != link_slow) {
+		printf("subsonic: the network is %s: %s from now on\n", link_slow ? "slow" : "fast enough",
+			   link_slow ? "converted streams" : "originals");
+	}
+}
+
+// The original, or for Auto on a slow network, the server's conversion.
+static bool want_original(void) { return format == SUBSONIC_FORMAT_ORIGINAL || !link_slow; }
+
 const char *subsonic_track_mime(const subsonic_track_t *track) {
-	if (format != SUBSONIC_FORMAT_ORIGINAL || !track || !playable_suffix(track->suffix)) {
+	if (!want_original() || !track || !playable_suffix(track->suffix)) {
 		return "mp3";
 	}
 	return track->suffix;
@@ -852,8 +879,8 @@ bool subsonic_track_url(const subsonic_track_t *track, char *url, size_t url_siz
 		return false;
 	}
 	const char *ext = subsonic_track_mime(track);
-	bool original = format == SUBSONIC_FORMAT_ORIGINAL && strcmp(ext, "mp3") != 0;
-	if (format == SUBSONIC_FORMAT_ORIGINAL && strcasecmp(track->suffix, "mp3") == 0) {
+	bool original = want_original() && strcmp(ext, "mp3") != 0;
+	if (want_original() && strcasecmp(track->suffix, "mp3") == 0) {
 		original = true; // an MP3 is played as it is
 	}
 	char id_enc[3 * SUBSONIC_ID_MAX];
@@ -862,13 +889,25 @@ bool subsonic_track_url(const subsonic_track_t *track, char *url, size_t url_siz
 	if (original) {
 		snprintf(params, sizeof(params), "id=%s&format=raw", id_enc);
 	} else {
-		snprintf(params, sizeof(params), "id=%s&format=mp3&maxBitRate=%d", id_enc,
-				 format == SUBSONIC_FORMAT_MP3_192 ? 192 : 320);
+		snprintf(params, sizeof(params), "id=%s&format=mp3&maxBitRate=320", id_enc);
 	}
 	build_url(url, url_size, "stream", params);
 	if (mime && mime_size) {
 		snprintf(mime, mime_size, "%s", ext);
 	}
+	return true;
+}
+
+bool subsonic_track_url_original(const subsonic_track_t *track, char *url, size_t url_size) {
+	if (!track || !track->sid[0]) {
+		set_error("%s", tr("navidrome_no_track_address"));
+		return false;
+	}
+	char id_enc[3 * SUBSONIC_ID_MAX];
+	char params[3 * SUBSONIC_ID_MAX + 32];
+	http_url_encode(track->sid, id_enc, sizeof(id_enc));
+	snprintf(params, sizeof(params), "id=%s&format=raw", id_enc);
+	build_url(url, url_size, "stream", params);
 	return true;
 }
 

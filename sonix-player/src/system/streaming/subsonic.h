@@ -21,8 +21,8 @@
 // What is asked of the server for playback.
 typedef enum {
 	SUBSONIC_FORMAT_ORIGINAL = 0, // the file as it is on the server (FLAC stays FLAC)
-	SUBSONIC_FORMAT_MP3_320 = 1,  // transcoded by the server
-	SUBSONIC_FORMAT_MP3_192 = 2,
+	SUBSONIC_FORMAT_AUTO = 1,	  // the original while the network keeps up, else a smaller stream
+								  // the server converts (MP3 320); older settings 1 and 2 land here
 } subsonic_format_t;
 
 int subsonic_get_format(void);
@@ -139,6 +139,10 @@ int subsonic_search_artists(const char *query, int offset, subsonic_artist_t *ou
 // address carries a token and is good for one request.
 bool subsonic_track_url(const subsonic_track_t *track, char *url, size_t url_size, char *mime, size_t mime_size);
 
+// The address of the original file, whatever the quality chosen: for a
+// download, which is always the original. Good for as long as the account.
+bool subsonic_track_url_original(const subsonic_track_t *track, char *url, size_t url_size);
+
 // The extension the cache will give `track` in the chosen format -- known
 // before asking the server, so a whole queue can be named at once.
 const char *subsonic_track_mime(const subsonic_track_t *track);
@@ -173,6 +177,11 @@ void subsonic_note_rating(const char *sid, int stars);
 // some, else the plain text of getLyrics by artist and title. NULL when the
 // server has none. Blocks on the network: not on the interface thread.
 char *subsonic_lyrics_text(const char *sid, const char *artist, const char *title);
+
+// What a download measured at its start, for Auto: the bytes per second the
+// network gave, those the track needed, and whether it was a converted stream.
+// Any thread.
+void subsonic_note_link_speed(double measured, double required, bool converted);
 
 // The cache's number for a server id (see subsonic_track_t.id).
 long subsonic_cache_id(const char *sid);

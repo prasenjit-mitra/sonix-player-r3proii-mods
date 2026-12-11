@@ -52,6 +52,7 @@
 #include "src/system/streaming/podcaststate.h"
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/subsoniccache.h"
+#include "src/system/streaming/subsonicdl.h"
 #include "src/system/streaming/qobuzsync.h"
 #include "src/gui/streaming/navidromepage.h"
 #include "src/system/streaming/subsonic.h"
@@ -1339,14 +1340,14 @@ static bool playing_local_file(const device_state_t *state) {
 		return false;
 	}
 	const char *f = state->current_file;
-	return !qobuzcache_owns(f) && !tidalcache_owns(f) && !subsoniccache_owns(f) && !podcastcache_is_episode(f) &&
-		   !dlna_owns_path(f) &&
-		   !dlna_owns_playback();
+	// A Subsonic download is a file too, but not the library's: no library
+	// stars or heart for it (its words still show, see playing_lyrics_track).
+	return !qobuzcache_owns(f) && !tidalcache_owns(f) && !subsoniccache_owns(f) && !subsonicdl_owns(f) && !podcastcache_is_episode(f) && !dlna_owns_path(f) && !dlna_owns_playback();
 }
 
 // What can have words on the lyrics page: a file from the card, or a track of
 // the Subsonic server (its words come from the server first, see lyrics_worker).
-static bool playing_lyrics_track(const device_state_t *state) { return playing_local_file(state) || (!state->live && state->current_file[0] && subsoniccache_owns(state->current_file)); }
+static bool playing_lyrics_track(const device_state_t *state) { return playing_local_file(state) || (!state->live && state->current_file[0] && (subsoniccache_owns(state->current_file) || subsonicdl_owns(state->current_file))); }
 
 // Puts the progress slider over the waveform, or back where it belongs.
 //
@@ -3931,6 +3932,18 @@ static void update_fav_button(void) {
 		return;
 	}
 
+	// A Subsonic download has no heart: it is not the library's to keep in its
+	// favourites, and the server it came from may be out of reach.
+	device_state_t now;
+	device_state_get(&now);
+	bool offline = subsonicdl_owns(now.current_file);
+	if (fav_btn_obj && !audiobook_is_playing()) {
+		lv_obj_set_hidden(fav_btn_obj, offline);
+	}
+	if (offline) {
+		return;
+	}
+
 	// A station is starred in the radio favourites, not the music library:
 	// there is no file to put in the database, and the list the star feeds is
 	// the one on the Radio page.
@@ -4093,6 +4106,9 @@ static void fav_btn_event_cb(lv_event_t *e) {
 		return;
 	}
 
+	if (subsonicdl_owns(state.current_file)) {
+		return; // no heart on a download (update_fav_button hides it)
+	}
 	const char *title = state.metadata.title[0] ? state.metadata.title : strrchr(state.current_file, '/') + 1;
 	// No notification popup: the star filling in is the whole feedback.
 	library_fav_toggle(state.current_file, title, state.metadata.artist);

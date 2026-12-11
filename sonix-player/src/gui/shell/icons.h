@@ -148,6 +148,7 @@ extern const lv_image_dsc_t icon_sd_card;
 extern const lv_image_dsc_t icon_sd_card_badge;
 extern const lv_image_dsc_t icon_download_badge;
 extern const lv_image_dsc_t icon_download;
+extern const lv_image_dsc_t icon_download_circle;
 extern const lv_image_dsc_t icon_wifi_off;
 extern const lv_image_dsc_t icon_folder_open;
 extern const lv_image_dsc_t icon_file_down;
