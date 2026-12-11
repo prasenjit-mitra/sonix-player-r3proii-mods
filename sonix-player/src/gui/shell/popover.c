@@ -18,12 +18,20 @@ static lv_obj_t *card;
 
 static popover_item_t items_copy[POPOVER_MAX_ITEMS];
 static int items_count;
+static void (*close_cb)(void); // popover_on_close(): run once, on the next close
 
 void popover_close(void) {
 	if (veil) {
 		lv_obj_set_hidden(veil, true);
 	}
+	void (*cb)(void) = close_cb;
+	close_cb = NULL;
+	if (cb) {
+		cb();
+	}
 }
+
+void popover_on_close(void (*cb)(void)) { close_cb = cb; }
 
 static void veil_clicked_cb(lv_event_t *e) {
 	(void)e;
@@ -77,10 +85,10 @@ void popover_init(void) {
 	lv_obj_set_event_bubble(card, false);
 }
 
-void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {
-	if (!veil || !items || count <= 0) {
-		return;
-	}
+// Fills the card with the rows, and returns its height. The card is left hidden.
+static int32_t build(const popover_item_t *items, int count) {
+	// A menu replacing another closes that one first, callback and all.
+	popover_close();
 	if (count > POPOVER_MAX_ITEMS) {
 		count = POPOVER_MAX_ITEMS;
 	}
@@ -141,34 +149,68 @@ void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {
 		}
 	}
 
-	// Place the card next to the anchor: below it when there is room, above
-	// otherwise; slid horizontally to stay on screen.
-	lv_area_t a;
-	lv_obj_get_coords(anchor, &a);
+	lv_obj_set_hidden(card, true);
 	lv_obj_update_layout(card);
+	return lv_obj_get_height(card);
+}
 
-	int screen_w = lv_obj_get_width(veil);
-	int screen_h = lv_obj_get_height(veil);
-	int card_h = lv_obj_get_height(card);
-
-	int x = a.x1 + (a.x2 - a.x1) / 2 - POPOVER_WIDTH / 2;
+// The card's left edge: centred on the anchor, slid sideways to stay on screen.
+static int32_t card_x(const lv_area_t *a) {
+	int32_t screen_w = lv_obj_get_width(veil);
+	int32_t x = a->x1 + (a->x2 - a->x1) / 2 - POPOVER_WIDTH / 2;
 	if (x < POPOVER_MARGIN) {
 		x = POPOVER_MARGIN;
 	}
 	if (x + POPOVER_WIDTH > screen_w - POPOVER_MARGIN) {
 		x = screen_w - POPOVER_MARGIN - POPOVER_WIDTH;
 	}
+	return x;
+}
 
-	int y = a.y2 + POPOVER_MARGIN; // preferred: right under the control
+static void reveal(int32_t x, int32_t y) {
+	lv_obj_set_pos(card, x, y);
+	lv_obj_set_hidden(card, false);
+	lv_obj_set_hidden(veil, false);
+	lv_obj_move_foreground(veil);
+}
+
+void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {
+	if (!veil || !anchor || !items || count <= 0) {
+		return;
+	}
+	int32_t card_h = build(items, count);
+
+	// Below the anchor when there is room, above otherwise.
+	lv_area_t a;
+	lv_obj_get_coords(anchor, &a);
+	int32_t screen_h = lv_obj_get_height(veil);
+	int32_t y = a.y2 + POPOVER_MARGIN;
 	if (y + card_h > screen_h - POPOVER_MARGIN) {
-		y = a.y1 - POPOVER_MARGIN - card_h; // no room: above it
+		y = a.y1 - POPOVER_MARGIN - card_h;
 	}
 	if (y < POPOVER_MARGIN) {
 		y = POPOVER_MARGIN;
 	}
+	reveal(card_x(&a), y);
+}
 
-	lv_obj_set_pos(card, x, y);
-
+int32_t popover_prepare(const popover_item_t *items, int count) {
+	if (!veil || !items || count <= 0) {
+		return 0;
+	}
+	int32_t card_h = build(items, count);
+	// The veil goes up now, so nothing underneath takes a tap while the caller
+	// makes room; the card follows in popover_reveal_below().
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
+	return card_h + POPOVER_MARGIN;
+}
+
+void popover_reveal_below(lv_obj_t *anchor) {
+	if (!veil || !anchor || lv_obj_is_hidden(veil)) {
+		return; // closed in the meantime
+	}
+	lv_area_t a;
+	lv_obj_get_coords(anchor, &a);
+	reveal(card_x(&a), a.y2 + POPOVER_MARGIN);
 }

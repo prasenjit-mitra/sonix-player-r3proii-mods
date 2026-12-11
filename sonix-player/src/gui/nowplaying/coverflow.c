@@ -1292,6 +1292,71 @@ static void menu_details_action(void *user) {
 	}
 }
 
+// The long-press menu opens under its row, never above it and never over the
+// status bar or the scrub track. A row too low for that lifts the whole card
+// first, just far enough, and the card settles back when the menu closes.
+#define CF_LIFT_UP_MS 220
+#define CF_LIFT_DOWN_MS 200
+#define CF_LIFT_GAP 8	   // between the menu and the scrub track
+static int32_t top_bar_h;  // the status bar, kept from coverflow_init()
+static lv_obj_t *lift_row; // the row the menu is for, while the card is lifted
+
+static void lift_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
+
+static void lift_done_cb(lv_anim_t *a) {
+	(void)a;
+	if (lift_row) {
+		popover_reveal_below(lift_row);
+	}
+}
+
+static void lift_to(int32_t y, uint32_t ms, lv_anim_path_cb_t path, lv_anim_completed_cb_t done) {
+	lv_anim_delete(back_card, lift_cb);
+	int32_t from = lv_obj_get_style_translate_y(back_card, 0);
+	if (from == y) {
+		if (done) {
+			done(NULL);
+		}
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, back_card);
+	lv_anim_set_exec_cb(&a, lift_cb);
+	lv_anim_set_values(&a, from, y);
+	lv_anim_set_duration(&a, ms);
+	lv_anim_set_path_cb(&a, path);
+	lv_anim_set_completed_cb(&a, done);
+	lv_anim_start(&a);
+}
+
+static void lift_settle_cb(void) {
+	lift_row = NULL;
+	lift_to(0, CF_LIFT_DOWN_MS, lv_anim_path_ease_in_out, NULL);
+}
+
+// Straight back to rest, for a card that is being put away or refilled.
+static void lift_reset(void) {
+	lift_row = NULL;
+	lv_anim_delete(back_card, lift_cb);
+	lv_obj_set_style_translate_y(back_card, 0, 0);
+}
+
+// How far up the card has to go for `room` pixels under `row`, 0 when they are
+// there already, or -1 when no lift can make them.
+static int32_t lift_needed(lv_obj_t *row, int32_t room) {
+	lv_area_t r, t;
+	lv_obj_get_coords(row, &r);
+	lv_obj_get_coords(az.touch, &t);
+	int32_t bottom = t.y1 - CF_LIFT_GAP;
+	int32_t top = top_bar_h + CF_LIFT_GAP;
+	int32_t up = r.y2 + room - bottom;
+	if (up <= 0) {
+		return 0;
+	}
+	return r.y1 - up >= top ? up : -1;
+}
+
 static void back_row_menu_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
@@ -1316,7 +1381,19 @@ static void back_row_menu_cb(lv_event_t *e) {
 	items[n++] = (popover_item_t){"add_to_playlist", menu_playlist_action, NULL};
 	items[n++] = (popover_item_t){"rate_track", menu_rate_action, NULL};
 	items[n++] = (popover_item_t){"details", menu_details_action, NULL};
-	popover_show(lv_event_get_current_target(e), items, n);
+	lv_obj_t *row = lv_event_get_current_target(e);
+	int32_t room = popover_prepare(items, n);
+	int32_t up = lift_needed(row, room);
+	if (up < 0) {
+		// Taller than the page has room for under any row: Sonix's own
+		// placement, the menu by the row wherever it fits.
+		popover_close();
+		popover_show(row, items, n);
+		return;
+	}
+	popover_on_close(lift_settle_cb);
+	lift_row = row;
+	lift_to(-up, CF_LIFT_UP_MS, lv_anim_path_ease_out, lift_done_cb);
 }
 
 static void track_clicked_cb(lv_event_t *e) {
@@ -1483,6 +1560,7 @@ static void back_fill(const char *album) {
 	if (height < CF_BACK_H_MIN) {
 		height = CF_BACK_H_MIN;
 	}
+	lift_reset();
 	lv_obj_set_height(back_card, height);
 	lv_obj_align(back_card, LV_ALIGN_CENTER, 0, 0);
 }
@@ -2453,6 +2531,7 @@ void coverflow_init(gui_config_t *cfg) {
 	// The vertical layout: the grip, then the covers and their reflection with
 	// the album and artist under them, centred in what is left above the track.
 	viewport_y = cfg->top_bar_height + CF_BAR_TOP + CF_BAR_HIT_H;
+	top_bar_h = cfg->top_bar_height;
 	strip_y = (int)cfg->screen_height - AZ_H - AZ_BOTTOM;
 	int title_h = lv_font_get_line_height(&font_ui_24);
 	int sub_h = lv_font_get_line_height(&font_ui_18);
