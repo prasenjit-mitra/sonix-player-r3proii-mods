@@ -1542,9 +1542,22 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 	// which may still be downloading -- a number that grows on screen by itself
 	// and describes the download, not the track.
 	struct stat st;
+	long server_size = 0;
+	int server_kbps = 0;
 	if (!qobuzcache_owns(file) && !tidalcache_owns(file) && !subsoniccache_owns(file) && stat(file, &st) == 0) {
 		snprintf(buffer, sizeof(buffer), "%.1f MB", st.st_size / (1024.0 * 1024.0));
 		details_add_row("trackmenu_size", buffer);
+	} else if (navidromepage_track_file(file, &server_size, &server_kbps)) {
+		// A Subsonic stream: what the server says of the file it keeps, which
+		// does not grow on screen as the cache copy downloads.
+		if (!lossy && server_kbps > 0) {
+			snprintf(buffer, sizeof(buffer), "%d kbps", server_kbps);
+			details_add_row("trackmenu_bitrate", buffer);
+		}
+		if (server_size > 0) {
+			snprintf(buffer, sizeof(buffer), "%.1f MB", server_size / (1024.0 * 1024.0));
+			details_add_row("trackmenu_size", buffer);
+		}
 	}
 
 	// The path, except for a streamed track: that lives in a cache directory
@@ -1555,7 +1568,10 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 	} else if (tidalcache_owns(file)) {
 		details_add_row("trackmenu_source", "tidal");
 	} else if (subsoniccache_owns(file)) {
-		details_add_row("trackmenu_source", "navidrome");
+		// The server it streams from, by its name ("Navidrome", "Jellyfin"...).
+		char name[64];
+		navidromepage_server_name(name, sizeof(name));
+		details_add_row("trackmenu_source", name[0] ? name : "Subsonic");
 	} else {
 		details_add_row("trackmenu_file", details_card_path(file));
 	}
@@ -1866,6 +1882,11 @@ static void rate_cb(void *user) {
 	ratingcard_open(state.current_file, title);
 }
 
+static void download_cb(void *user) {
+	(void)user;
+	navidromepage_download_playing();
+}
+
 void trackmenu_open(lv_obj_t *anchor) {
 	// Two tables rather than one with the label patched at runtime, because of
 	// the string-extraction tool: it reads popover_item_t initialisers (see
@@ -1903,6 +1924,17 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"settings", open_settings_cb, NULL},
 	};
 
+	// A Subsonic stream (from any of its servers) can also be kept: downloaded
+	// to the downloads library, as from the list's own menu.
+	static const popover_item_t ITEMS_SUBSONIC[] = {
+		{"trackmenu_queue", open_queue_cb, NULL},
+		{"add_to_playlist", add_to_playlist_cb, NULL},
+		{"show_album", open_album_cb, NULL},
+		{"details", open_details_cb, NULL},
+		{"navidrome_download", download_cb, NULL},
+		{"settings", open_settings_cb, NULL},
+	};
+
 	device_state_t state;
 	device_state_get(&state);
 	bool podcast = state.current_file[0] && podcastcache_is_episode(state.current_file);
@@ -1912,6 +1944,8 @@ void trackmenu_open(lv_obj_t *anchor) {
 
 	if (podcast) {
 		popover_show(anchor, ITEMS_PODCAST, 5);
+	} else if (state.current_file[0] && subsoniccache_owns(state.current_file)) {
+		popover_show(anchor, ITEMS_SUBSONIC, 6);
 	} else if (streamed) {
 		popover_show(anchor, ITEMS_STREAMED, 5);
 	} else {

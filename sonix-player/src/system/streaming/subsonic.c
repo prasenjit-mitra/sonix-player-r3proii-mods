@@ -35,6 +35,8 @@ static char server_kind[32];
 static pthread_mutex_t kind_lock = PTHREAD_MUTEX_INITIALIZER;
 static int format = SUBSONIC_FORMAT_AUTO;
 static bool scrobble_on = true; // the account in use sends what is played
+static bool az_pinned_on = false; // the A-Z strip stays on screen (the account in use)
+static bool rating_on = true;	  // its ratings are on: shown and set (player stars, row badges, Rate)
 
 static __thread char last_error[256];
 
@@ -108,6 +110,8 @@ typedef struct {
 	char type[24]; // the product chosen when it was added: "navidrome", "jellyfin"... "" other
 	int format;	   // SUBSONIC_FORMAT_*
 	bool scrobble;
+	bool az_pinned;
+	bool rating;
 } account_t;
 
 static void account_key(char *out, size_t size, int i, const char *field) { snprintf(out, size, "a%d_%s", i, field); }
@@ -134,6 +138,10 @@ static int accounts_read(account_t *out) {
 		}
 		account_key(key, sizeof(key), i, "scrobble");
 		out[i].scrobble = config_get_bool("subsonic", key, true);
+		account_key(key, sizeof(key), i, "az_pinned");
+		out[i].az_pinned = config_get_bool("subsonic", key, false);
+		account_key(key, sizeof(key), i, "rating");
+		out[i].rating = config_get_bool("subsonic", key, true);
 	}
 	return n;
 }
@@ -155,6 +163,10 @@ static void accounts_write(const account_t *a, int n) {
 		config_set_int("subsonic", key, i < n ? a[i].format : SUBSONIC_FORMAT_ORIGINAL);
 		account_key(key, sizeof(key), i, "scrobble");
 		config_set_bool("subsonic", key, i < n ? a[i].scrobble : true);
+		account_key(key, sizeof(key), i, "az_pinned");
+		config_set_bool("subsonic", key, i < n ? a[i].az_pinned : false);
+		account_key(key, sizeof(key), i, "rating");
+		config_set_bool("subsonic", key, i < n ? a[i].rating : true);
 	}
 	config_set_int("subsonic", "accounts", n);
 	config_save();
@@ -187,6 +199,7 @@ static void account_keep_current(void) {
 		memset(&list[at], 0, sizeof(list[at]));
 		list[at].format = format;
 		list[at].scrobble = true;
+		list[at].rating = true;
 	}
 	snprintf(list[at].server, sizeof(list[at].server), "%s", server);
 	snprintf(list[at].user, sizeof(list[at].user), "%s", user);
@@ -213,6 +226,8 @@ static void account_load(const account_t *a) {
 	config_set("subsonic", "kind", a->kind);
 	format = a->format;
 	scrobble_on = a->scrobble;
+	az_pinned_on = a->az_pinned;
+	rating_on = a->rating;
 	config_set_int("subsonic", "format", format);
 	config_save();
 	make_display_name();
@@ -234,6 +249,8 @@ int subsonic_accounts(subsonic_account_t *out, int max) {
 		snprintf(out[got].type, sizeof(out[got].type), "%s", list[i].type);
 		out[got].format = list[i].format;
 		out[got].scrobble = list[i].scrobble;
+		out[got].az_pinned = list[i].az_pinned;
+		out[got].rating = list[i].rating;
 		out[got].active = subsonic_logged_in() && strcmp(list[i].server, server) == 0 && strcmp(list[i].user, user) == 0;
 		got++;
 	}
@@ -268,6 +285,28 @@ bool subsonic_account_settings(int index, int fmt, bool scrobble) {
 	}
 	return true;
 }
+
+bool subsonic_account_set_flag(int index, subsonic_flag_t flag, bool on) {
+	account_t list[SUBSONIC_ACCOUNTS_MAX];
+	int n = accounts_read(list);
+	if (index < 0 || index >= n) {
+		return false;
+	}
+	if (flag == SUBSONIC_FLAG_AZ_PINNED) {
+		list[index].az_pinned = on;
+	} else {
+		list[index].rating = on;
+	}
+	accounts_write(list, n);
+	if (index == active_index(list, n)) {
+		az_pinned_on = list[index].az_pinned;
+		rating_on = list[index].rating;
+	}
+	return true;
+}
+
+bool subsonic_az_pinned(void) { return az_pinned_on; }
+bool subsonic_player_rating(void) { return rating_on; }
 
 void subsonic_set_active_type(const char *type) {
 	account_t list[SUBSONIC_ACCOUNTS_MAX];
@@ -312,6 +351,8 @@ void subsonic_init(void) {
 		if (at >= 0) {
 			format = list[at].format;
 			scrobble_on = list[at].scrobble;
+			az_pinned_on = list[at].az_pinned;
+			rating_on = list[at].rating;
 		}
 	}
 	printf("subsonic: %s\n", subsonic_logged_in() ? "saved account" : "no account");
@@ -538,6 +579,8 @@ static void read_track(const json_doc_t *doc, int obj, subsonic_track_t *t) {
 	t->track_number = (int)json_obj_long(doc, obj, "track", 0);
 	t->bit_depth = (int)json_obj_long(doc, obj, "bitDepth", 0);
 	t->sample_rate = (int)json_obj_long(doc, obj, "samplingRate", 0);
+	t->size = json_obj_long(doc, obj, "size", 0);
+	t->bit_rate = (int)json_obj_long(doc, obj, "bitRate", 0);
 	t->hires = t->bit_depth > 16 || t->sample_rate > 48000;
 	t->streamable = t->sid[0] != '\0';
 	t->starred = json_get(doc, obj, "starred") >= 0;
@@ -704,16 +747,56 @@ int subsonic_artists(int offset, subsonic_artist_t *out, int max) {
 	int got = 0, seen = 0;
 	int letters = index >= 0 ? json_len(&doc, index) : 0;
 	for (int l = 0; l < letters && got < max; l++) {
-		int arr = json_get(&doc, json_at(&doc, index, l), "artist");
+		int group = json_at(&doc, index, l);
+		char letter[8] = "";
+		json_obj_str(&doc, group, "name", letter, sizeof(letter));
+		int arr = json_get(&doc, group, "artist");
 		int n = arr >= 0 ? json_len(&doc, arr) : 0;
 		for (int i = 0; i < n && got < max; i++, seen++) {
 			if (seen >= offset) {
-				read_artist(&doc, json_at(&doc, arr, i), &out[got++]);
+				read_artist(&doc, json_at(&doc, arr, i), &out[got]);
+				snprintf(out[got].index, sizeof(out[got].index), "%s", letter);
+				got++;
 			}
 		}
 	}
 	api_done(body, &doc);
 	return got;
+}
+
+int subsonic_artist_firsts(int (*bucket_of)(const char *name), int *firsts, int buckets) {
+	for (int b = 0; b < buckets; b++) {
+		firsts[b] = -1;
+	}
+	char *body;
+	json_doc_t doc;
+	int resp = api_call("getArtists", NULL, &body, &doc);
+	if (resp < 0) {
+		return -1;
+	}
+	// Walked in the same order as subsonic_artists() lists them, so a position
+	// found here is an offset for it. A letter is taken only where the walk has
+	// reached it, never behind the one before.
+	int index = json_get(&doc, json_get(&doc, resp, "artists"), "index");
+	int seen = 0, reached = -1;
+	int letters = index >= 0 ? json_len(&doc, index) : 0;
+	for (int l = 0; l < letters; l++) {
+		int group = json_at(&doc, index, l);
+		char letter[8] = "";
+		json_obj_str(&doc, group, "name", letter, sizeof(letter));
+		int arr = json_get(&doc, group, "artist");
+		int n = arr >= 0 ? json_len(&doc, arr) : 0;
+		// The server's own letter for the whole group: it files "The Beatles"
+		// under B, and so does the strip.
+		int b = bucket_of(letter);
+		if (n > 0 && b > reached && b < buckets) {
+			firsts[b] = seen;
+			reached = b;
+		}
+		seen += n;
+	}
+	api_done(body, &doc);
+	return seen;
 }
 
 int subsonic_artist_albums(const char *artist_id, int offset, subsonic_album_t *out, int max) {

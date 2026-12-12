@@ -907,7 +907,8 @@ static void update_queue_position(void) {
 	char sid[SUBSONIC_ID_MAX];
 	if (playing_local_file(&state)) {
 		ratingstrip_set_track(state.current_file);
-	} else if (current_navidrome_sid(sid, sizeof(sid))) {
+	} else if (subsonic_player_rating() && current_navidrome_sid(sid, sizeof(sid))) {
+		// A server's tracks show their stars unless its settings turn them off.
 		int stars = subsonic_rating_known(sid);
 		ratingstrip_set_remote(sid, (stars < 0 ? 0 : stars) * 2, rate_on_server);
 	} else {

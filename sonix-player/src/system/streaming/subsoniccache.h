@@ -49,11 +49,15 @@ void subsoniccache_path(long track_id, const char *mime, char *out, size_t size)
 // True if the track has been downloaded in full.
 bool subsoniccache_has(long track_id, const char *mime, char *out, size_t size);
 
-// Like subsoniccache_has, but without knowing the format: tries every extension
-// this cache may have used. Needed by callers that queue a track before asking
-// Qobuz for it -- the name is guessed from the selected quality, and if Qobuz
-// sent a different container the file is still there under another name.
+// Like subsoniccache_has, but without knowing the format: finds the track under
+// whatever extension it was saved with. Needed by callers that queue a track
+// before asking the server for it -- the name is guessed, and if the server sent
+// a different container the file is still there under another name.
 bool subsoniccache_find(long track_id, char *out, size_t size);
+
+// True when the player can start this file while it is still downloading
+// (FLAC and MP3). Any other format has to be complete first.
+bool subsoniccache_plays_growing(const char *path);
 
 // Download progress for the bar: `done` and `total` in bytes (total 0 when the
 // server does not say). Called from the download thread.

@@ -50,6 +50,8 @@ typedef struct {
 	int rating; // the user's, in whole stars 0-5 (the Subsonic API has no halves)
 	int bit_depth;
 	int sample_rate; // Hz
+	long size;		 // bytes, of the file as the server keeps it; 0 when not said
+	int bit_rate;	 // kbps, of that file; 0 when not said
 } subsonic_track_t;
 
 typedef struct {
@@ -70,6 +72,7 @@ typedef struct {
 	char name[SUBSONIC_NAME_MAX];
 	char image[SUBSONIC_URL_MAX];
 	int album_count;
+	char index[8]; // the letter of the server's index it is filed under ("B" for "The Beatles"), "" when none
 } subsonic_artist_t;
 
 typedef struct {
@@ -101,6 +104,8 @@ typedef struct {
 	char type[24];						// the product picked when adding it, "" other
 	int format;							// SUBSONIC_FORMAT_*, this server's own
 	bool scrobble;						// plays are sent to it
+	bool az_pinned;						// its A-Z strip stays on screen
+	bool rating;						// its ratings are on: shown and set (player stars, row badges, Rate)
 	bool active;						// the one in use
 } subsonic_account_t;
 int subsonic_accounts(subsonic_account_t *out, int max);
@@ -111,6 +116,16 @@ bool subsonic_account_use(int index);
 bool subsonic_account_settings(int index, int format, bool scrobble);
 // Forgets saved server `index`; for the one in use, as subsonic_logout().
 bool subsonic_account_remove(int index);
+
+// The two display switches of a server's settings.
+typedef enum {
+	SUBSONIC_FLAG_AZ_PINNED, // the A-Z strip beside Albums and Artists stays on screen
+	SUBSONIC_FLAG_RATING,	 // its ratings are on: shown and set in the player and the lists
+} subsonic_flag_t;
+bool subsonic_account_set_flag(int index, subsonic_flag_t flag, bool on);
+// The account in use's.
+bool subsonic_az_pinned(void);
+bool subsonic_player_rating(void);
 // The product the server in use was added as ("navidrome", "jellyfin"...).
 void subsonic_set_active_type(const char *type);
 // What the signed-in server says it is, in lower case ("navidrome", "gonic",
@@ -125,6 +140,12 @@ const char *subsonic_last_error(void);
 // "frequent", "random", "starred".
 int subsonic_album_list(const char *type, int offset, subsonic_album_t *out, int max);
 int subsonic_artists(int offset, subsonic_artist_t *out, int max);
+// Where each letter starts among all artists, in the order subsonic_artists()
+// lists them: firsts[bucket] is the offset of the first artist whose index
+// letter (the server's own, as `bucket_of` files it) is that one, -1 for a
+// letter none starts with. Returns how many artists
+// there are, or -1.
+int subsonic_artist_firsts(int (*bucket_of)(const char *name), int *firsts, int buckets);
 int subsonic_artist_albums(const char *artist_id, int offset, subsonic_album_t *out, int max);
 int subsonic_album_tracks(const char *album_id, int offset, subsonic_track_t *out, int max);
 int subsonic_playlists(int offset, subsonic_playlist_t *out, int max);

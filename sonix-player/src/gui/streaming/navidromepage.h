@@ -28,6 +28,18 @@ void navidromepage_star_track(const char *sid, bool add, void (*done)(bool ok, c
 // of its own; `done` is called on that thread.
 void navidromepage_rate_track(const char *sid, int stars, void (*done)(bool ok, const char *error, void *user), void *user);
 
+// The name of the Subsonic server in use, as its list shows it ("Navidrome").
+void navidromepage_server_name(char *out, size_t size);
+
+// The size (bytes) and bitrate (kbps) the server states for the file of the
+// Subsonic stream at `path`, for the player's details; false when not known.
+bool navidromepage_track_file(const char *path, long *size, int *kbps);
+
+// Downloads the Subsonic track playing now (from any server) to the downloads
+// library, as the list's own "Download" does. False when what is playing is
+// not a Subsonic stream.
+bool navidromepage_download_playing(void);
+
 // The list page, for callers that need to know where back leads.
 extern lv_obj_t *navidrome_list_screen;
 

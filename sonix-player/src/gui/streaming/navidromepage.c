@@ -6,6 +6,7 @@
 #include <string.h>
 #include <malloc.h>
 
+#include "src/gui/shell/azindex.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/streaming/downloadspage.h"
 #include "src/gui/fonts/fonts.h"
@@ -24,6 +25,7 @@
 #include "src/system/playback/device_state.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/library/library.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/subsoniccache.h"
@@ -88,6 +90,7 @@ typedef enum {
 	JOB_ALBUM_LIST, // getAlbumList2, the type in id_text
 	JOB_ARTISTS,
 	JOB_PLAY,
+	JOB_LETTER, // the alphabetical list in `index`, from the letter (bucket) in `id`
 } job_kind_t;
 
 typedef struct {
@@ -99,6 +102,7 @@ typedef struct {
 	long id;		   // numeric identifier
 	int index;		   // which track of the list playback starts from
 	int offset;		   // first entry of this page: 0 = new list
+	int base;		   // where the list held starts on the server (an A-Z jump moves it)
 } job_t;
 
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -106,10 +110,28 @@ static pthread_cond_t job_ready = PTHREAD_COND_INITIALIZER;
 static job_t pending;
 static bool have_pending;
 static bool worker_started;
+static bool worker_busy; // a list request is running: its results are being written
 
 // Job serial number: when it changes, a late result belongs to a request that
 // no longer matters and is discarded.
 static unsigned job_serial;
+
+// Playback has a thread and a request of its own, apart from the lists'.
+//
+// Sharing the lists' single job slot cost three things: a tap waited behind
+// whatever list request was running (seconds on a slow server), a "load more"
+// fired by the scroll overwrote a tap that had not started yet (the tap was
+// simply lost), and the track was looked up by its row number only when the
+// job ran -- by then the list could have changed under it. So a tap copies the
+// list as it is on screen, here, and the play thread starts from that copy.
+static pthread_mutex_t play_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t play_ready = PTHREAD_COND_INITIALIZER;
+static subsonic_track_t play_req[SUBSONIC_MAX_HELD]; // the list as tapped
+static int play_req_count;
+static int play_req_index;
+static bool play_pending;
+static unsigned play_serial; // one per tap: a start that is no longer the latest gives up
+static bool play_thread_started;
 
 // What came back. Only the worker writes here, and only while the GUI is not
 // reading (it reads inside the async, which runs after the worker is done).
@@ -119,12 +141,26 @@ static subsonic_artist_t result_artists[SUBSONIC_MAX_HELD];
 static subsonic_playlist_t result_playlists[SUBSONIC_MAX_HELD];
 static int result_count;
 static int result_from; // where the last page received starts (0 = new list)
+static int result_base; // where on the server the list held starts (see job_t.base)
 static job_kind_t result_kind;
 static char result_error[256];
 static char result_title[160];
 
 // What the list is showing right now, so a row tap knows what to do.
 static job_kind_t list_kind;
+
+// The request behind the list on screen (its step-back history further down).
+static job_t current_list_job;
+static bool have_current_list;
+
+// The A-Z strip beside the alphabetical lists (see az_update).
+static azindex_t *list_az;
+static int32_t list_pad_right; // the list's own, before room is made for a pinned strip
+static bool list_is_alphabetical(void);
+static bool az_pinned(void);
+static void letters_forget(void);
+static int bucket_of_name(const char *name);
+static int album_letter_off[];
 
 // Pagination, as for radio: the last page came back full, so there may be
 // another -- and one request at a time.
@@ -362,7 +398,15 @@ void navidromepage_star_track(const char *sid, bool add, void (*done)(bool ok, c
 	star_async(false, sid, add, done, user);
 }
 
+static void row_ratings_refresh(void);
+
 void navidromepage_rate_track(const char *sid, int stars, void (*done)(bool ok, const char *error, void *user), void *user) {
+	// Called on the GUI thread (the player, the list's own menu). The list can
+	// be underneath the player sheet, and is never loaded again on the way back
+	// from it: its rows take the new rating now.
+	subsonic_note_rating(sid, stars);
+	row_ratings_refresh();
+
 	star_job_t *job = calloc(1, sizeof(*job));
 	if (!job) {
 		return;
@@ -479,11 +523,14 @@ static void row_menu_cb(lv_event_t *e) {
 			{"details", do_track_details, NULL, false},
 			{"navidrome_download", do_track_download, NULL, false},
 		};
-		// From the album's own list, "Show album" would open what is on screen.
-		int n = (int)(sizeof(items) / sizeof(items[0]));
-		if (list_kind == JOB_ALBUM_TRACKS) {
-			memmove(&items[4], &items[5], 2 * sizeof(items[0]));
-			n--;
+		// From the album's own list, "Show album" would open what is on screen;
+		// and with the server's ratings off there is nothing to rate.
+		int n = 0;
+		for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
+			if ((items[i].action == do_track_album && list_kind == JOB_ALBUM_TRACKS) || (items[i].action == do_track_rate && !subsonic_player_rating())) {
+				continue;
+			}
+			items[n++] = items[i];
 		}
 		popover_show(menu_anchor, items, n);
 		return;
@@ -706,6 +753,9 @@ static void list_scrolled_cb(lv_event_t *e) {
 	(void)e;
 	art_request_visible();
 	maybe_load_more();
+	if (list_az && list_is_alphabetical()) {
+		azindex_flash(list_az);
+	}
 }
 
 // The rows all go away at once (lv_obj_clean): the pointers must be forgotten
@@ -780,6 +830,9 @@ static void list_loaded_cb(lv_event_t *e) {
 	if (!list_container) {
 		return; // the screen exists before the page inside it does
 	}
+	// A rating given in the player meanwhile shows on its row.
+	row_ratings_refresh();
+
 	// Whatever was given back while the page was away is asked for again. Free
 	// when nothing was dropped: every row still holding its picture is skipped.
 	art_wake();
@@ -795,6 +848,141 @@ static void list_unloaded_cb(lv_event_t *e) {
 	}
 }
 
+#define LIST_ROW_H 88
+
+// ---------------------------------------------------------------------------
+// the A-Z strip
+//
+// On the lists the server sends in alphabetical order -- Albums sorted by name,
+// and Artists -- the same strip as the library's lists: it shows while the list
+// moves, jumps to a letter on a tap and walks the alphabet under a sliding
+// finger. Those two lists are read to the end as soon as they open (a page at a
+// time, up to what the page holds), so every letter is there to jump to.
+// ---------------------------------------------------------------------------
+
+// Whether the strip stays on screen (a setting of the server's) rather than
+// showing only while the list moves.
+static bool az_pinned(void) { return subsonic_az_pinned(); }
+
+static void run(const job_t *job, const char *waiting_text);
+
+// A letter the list does not hold: the window moves to it on the server.
+static void az_missing(int bucket) {
+	if (!list_is_alphabetical() || !have_current_list) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_LETTER;
+	job.index = (int)list_kind;
+	job.id = bucket;
+	snprintf(job.id_text, sizeof(job.id_text), "%s", current_list_job.id_text);
+	snprintf(job.text, sizeof(job.text), "%s", current_list_job.text);
+	page_more = false; // the window is about to change under any next page
+	page_loading = false;
+	run(&job, "loading");
+}
+
+static bool list_is_alphabetical(void) { return (list_kind == JOB_ALBUM_LIST && strcmp(current_list_job.id_text, "alphabeticalByName") == 0) || list_kind == JOB_ARTISTS; }
+
+static void az_update(void) {
+	if (!list_az) {
+		return;
+	}
+	if (!list_is_alphabetical() || result_count <= 0) {
+		azindex_set_rows(list_az, NULL, 0, false);
+		lv_obj_set_style_pad_right(list_container, list_pad_right, 0);
+		return;
+	}
+	int first[LIBRARY_INDEX_BUCKETS];
+	for (int i = 0; i < LIBRARY_INDEX_BUCKETS; i++) {
+		first[i] = -1;
+	}
+	// The server's order, which may file a name differently from the strip
+	// ("The Beatles" under B, say): a letter is only taken where the list has
+	// reached it, never behind the one before, so a jump always moves forward
+	// through the alphabet as the list does.
+	int reached = -1;
+	for (int i = 0; i < result_count && i < SUBSONIC_MAX_HELD; i++) {
+		const char *name = list_kind == JOB_ARTISTS ? (result_artists[i].index[0] ? result_artists[i].index : result_artists[i].name) : result_albums[i].title;
+		int bucket = bucket_of_name(name);
+		if (bucket >= 0 && bucket < LIBRARY_INDEX_BUCKETS && bucket > reached) {
+			first[bucket] = i;
+			reached = bucket;
+			// Where an album letter starts on the server, learnt for free when
+			// the list holds the row before it too.
+			if (list_kind == JOB_ALBUM_LIST && (i > 0 || current_list_job.base == 0)) {
+				album_letter_off[bucket] = current_list_job.base + i;
+			}
+		}
+	}
+	// A window of a longer list keeps its strip however few rows it holds:
+	// it is the way to the letters outside it.
+	bool windowed = current_list_job.base > 0 || page_more || result_count >= SUBSONIC_MAX_HELD;
+	int count = windowed && result_count < AZINDEX_MIN_ROWS ? AZINDEX_MIN_ROWS : result_count;
+	azindex_set_rows(list_az, first, count, false);
+	lv_obj_set_style_pad_right(list_container, list_pad_right + (az_pinned() && azindex_enabled(list_az) ? AZINDEX_BAR_WIDTH : 0), 0);
+}
+
+// A track row's rating, as on the library's track lists: a gold star and the
+// number, before the menu. Whole stars, the Subsonic scale. Hidden when the
+// track has none.
+static lv_obj_t *row_rating[SUBSONIC_MAX_HELD];
+static lv_obj_t *row_rating_label[SUBSONIC_MAX_HELD];
+
+static void row_rating_show(int index) {
+	if (index < 0 || index >= SUBSONIC_MAX_HELD || !row_rating[index] || index >= result_count) {
+		return;
+	}
+	// The server's Ratings switch, off: no badge, as no stars in the player.
+	if (!subsonic_player_rating()) {
+		lv_obj_set_hidden(row_rating[index], true);
+		return;
+	}
+	// What was last set here or in the player wins over what the list was sent.
+	int stars = subsonic_rating_known(result_tracks[index].sid);
+	if (stars < 0) {
+		stars = result_tracks[index].rating;
+	}
+	if (stars <= 0) {
+		lv_obj_set_hidden(row_rating[index], true);
+		return;
+	}
+	lv_label_set_text_fmt(row_rating_label[index], "%d", stars);
+	lv_obj_set_hidden(row_rating[index], false);
+}
+
+static void row_ratings_refresh(void) {
+	for (int i = 0; i < result_count && i < SUBSONIC_MAX_HELD; i++) {
+		row_rating_show(i);
+	}
+}
+
+static void make_row_rating(lv_obj_t *row, int index) {
+	lv_obj_t *box = lv_obj_create(row);
+	lv_obj_remove_style_all(box);
+	lv_obj_set_size(box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(box, 3, 0);
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_clickable(box, false);
+	lv_obj_set_event_bubble(box, true);
+	lv_obj_t *star = lv_image_create(box);
+	lv_image_set_src(star, &icon_star_filled);
+	lv_obj_set_size(star, 18, 18);
+	lv_image_set_inner_align(star, LV_IMAGE_ALIGN_STRETCH);
+	lv_obj_set_style_image_recolor(star, lv_color_make(0xF5, 0xB4, 0x00), 0);
+	lv_obj_set_style_image_recolor_opa(star, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(star, false);
+	lv_obj_t *label = lv_label_create(box);
+	lv_obj_add_style(label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(label, &font_ui_18, 0);
+	lv_obj_set_clickable(label, false);
+	row_rating[index] = box;
+	row_rating_label[index] = label;
+	row_rating_show(index);
+}
+
 // One list row: name on top, detail below, and -- where applicable -- the
 // ellipsis menu on the right.
 //
@@ -803,7 +991,7 @@ static void list_unloaded_cb(lv_event_t *e) {
 // is too long, instead of letting it wrap over the subtitle.
 static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, bool dimmed, int index) {
 	lv_obj_t *row = lv_btn_create(list_container);
-	lv_obj_set_size(row, lv_pct(100), 88);
+	lv_obj_set_size(row, lv_pct(100), LIST_ROW_H);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(row, 12, 0);
@@ -872,6 +1060,11 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		lv_obj_set_style_text_font(sub, &font_ui_18, 0);
 	}
 
+	row_menu_t menu = row_menu_kind(result_kind);
+	if ((menu == ROW_MENU_TRACK_ADD || menu == ROW_MENU_TRACK_REMOVE) && index < SUBSONIC_MAX_HELD) {
+		make_row_rating(row, index);
+	}
+
 	// The ellipsis button, where the list has something to offer per entry.
 	if (row_menu_kind(result_kind) != ROW_MENU_NONE) {
 		lv_obj_t *menu_btn = lv_btn_create(row);
@@ -895,9 +1088,14 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 // `from` is the first row to create: 0 rebuilds everything, a higher value
 // APPENDS the new rows at the bottom without touching the others -- which is
 // what keeps the scroll position steady when the next page arrives.
+static void starting_clear(void);
+
 static void fill_list(int from) {
 	if (from == 0) {
 		art_forget_rows();
+		starting_clear(); // its row is about to go
+		memset(row_rating, 0, sizeof(row_rating));
+		memset(row_rating_label, 0, sizeof(row_rating_label));
 		lv_obj_clean(list_container);
 	}
 	list_kind = result_kind;
@@ -966,6 +1164,7 @@ static void fill_list(int from) {
 	}
 
 	lv_label_set_text(list_title, result_title);
+	az_update();
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1263,8 @@ static void browse_open(void);
 // what comes back from the worker, on the GUI thread
 // ---------------------------------------------------------------------------
 
+static void load_next_page(void);
+
 static void job_done_cb(void *user) {
 	(void)user;
 	busy_hide();
@@ -1096,6 +1297,9 @@ static void job_done_cb(void *user) {
 		break;
 
 	default:
+		if (result_from == 0 && have_current_list) {
+			current_list_job.base = result_base; // an A-Z jump moved the window
+		}
 		fill_list(result_from);
 		// A full last page probably means there is another. A short one means
 		// the list really ended, and nothing more is requested.
@@ -1103,6 +1307,11 @@ static void job_done_cb(void *user) {
 		page_more = (result_count - result_from == SUBSONIC_PAGE_LIMIT) && result_count < SUBSONIC_MAX_HELD;
 		if (lv_screen_active() != list_screen && result_from == 0) {
 			switch_screen(list_screen);
+		}
+		// A list with the A-Z strip is read to its end straight away, so every
+		// letter is there to jump to.
+		if (page_more && list_is_alphabetical()) {
+			load_next_page();
 		}
 		break;
 	}
@@ -1192,7 +1401,11 @@ static bool track_is_playable(const char *path) {
 		fprintf(stderr, "navidrome: '%s' -- growfile says %d, the cache says %d: THEY DISAGREE\n", path, growing,
 				downloading);
 	}
-	return growing || downloading;
+	// Only a format the player reads while it grows (FLAC, MP3). Opus, M4A and
+	// the rest started early see a short file, take its length from what has
+	// arrived and stop there: they wait until they are complete, and the
+	// prefetch resumes the queue then.
+	return (growing || downloading) && subsoniccache_plays_growing(path);
 }
 
 // The "downloading" notice MUST go through gui_post.
@@ -1254,8 +1467,37 @@ static void cover_ready_async(void *user) {
 	free(path);
 }
 
+// The tapped track while it is starting: a spinner on its row from the tap
+// until the music plays. Starting can take seconds on Wi-Fi (the address, the
+// first part of the file, the cover), and with nothing on screen meanwhile a
+// tap looked as if it had not registered -- and a second tap on the same row
+// started the track over again.
+static int starting_index = -1;
+static lv_obj_t *starting_spin;
+
+static void starting_clear(void) {
+	if (starting_spin && lv_obj_is_valid(starting_spin)) {
+		lv_obj_delete(starting_spin);
+	}
+	starting_spin = NULL;
+	starting_index = -1;
+}
+
+static void starting_show(lv_obj_t *row, int index) {
+	starting_clear();
+	starting_index = index;
+	starting_spin = spinner_create(row, &icon_loader_small);
+	lv_obj_set_ignore_layout(starting_spin, true);
+	lv_obj_add_style(starting_spin, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(starting_spin, LV_OPA_COVER, 0);
+	lv_obj_align(starting_spin, LV_ALIGN_RIGHT_MID, row_menu_kind(list_kind) != ROW_MENU_NONE ? -48 : 0, 0);
+}
+
 static void play_started_async(void *user) {
-	(void)user;
+	if ((unsigned)(uintptr_t)user != play_serial) {
+		return; // another tap has taken over: its own start opens the player
+	}
+	starting_clear();
 	player_refresh_now_playing();
 	switch_screen(player_screen);
 }
@@ -1370,6 +1612,15 @@ static void prefetch_urgent(const char *wanted_path) {
 // and the sidecar files (tags and cover) so that everything is ready by the
 // time its turn comes.
 static bool prepare_track(const subsonic_track_t *track, char *path, size_t size) {
+	// Already here, whole: nothing to do. Not a download, so not counted
+	// towards the cache's sweep, its tags not written again and the player not
+	// asked to refresh -- done once a second for a track already in hand, that
+	// rewrote its tags, swept the cache every ten seconds and kept redrawing
+	// the player over a stopped track.
+	if (subsoniccache_find(track->id, path, size)) {
+		return true;
+	}
+
 	char url[SUBSONIC_URL_MAX];
 	char mime[64];
 	if (!subsonic_track_url(track, url, sizeof(url), mime, sizeof(mime))) {
@@ -1416,26 +1667,91 @@ static bool prepare_track(const subsonic_track_t *track, char *path, size_t size
 	return true;
 }
 
-static void do_play(int index) {
-	if (index < 0 || index >= result_count) {
+static bool play_superseded(unsigned serial) {
+	pthread_mutex_lock(&play_lock);
+	bool newer = serial != play_serial;
+	pthread_mutex_unlock(&play_lock);
+	return newer;
+}
+
+// A start that failed: said on screen, unless another tap has taken over.
+typedef struct {
+	unsigned serial;
+	char message[256];
+} play_failure_t;
+
+static void starting_clear(void);
+
+static void play_failed_async(void *user) {
+	play_failure_t *f = user;
+	if (f->serial == play_serial) {
+		starting_clear();
+		gui_notify_popup(f->message);
+	}
+	free(f);
+}
+
+static void play_failed(unsigned serial, const char *why) {
+	play_failure_t *f = calloc(1, sizeof(*f));
+	if (!f) {
+		return;
+	}
+	f->serial = serial;
+	snprintf(f->message, sizeof(f->message), "%s", why && why[0] ? why : tr("download_failed"));
+	gui_post(play_failed_async, f);
+}
+
+// Waits for the download of `path` to finish, for a format that cannot be
+// played while it grows. A download cut off underneath it (by another thread's
+// abandon, say) is started once more before giving up. False when it failed
+// (said on screen) or when another tap has taken over.
+static bool wait_until_complete(const subsonic_track_t *track, const char *url, const char *mime, const char *path, unsigned serial) {
+	for (int attempt = 0;; attempt++) {
+		while (growfile_is_growing(path) || subsoniccache_downloading_id() == track->id) {
+			if (play_superseded(serial)) {
+				return false;
+			}
+			usleep(100 * 1000);
+		}
+		if (subsoniccache_find(track->id, NULL, 0)) {
+			return true;
+		}
+		if (play_superseded(serial)) {
+			return false;
+		}
+		char again[512];
+		if (attempt >= 1 || !subsoniccache_start(track->id, url, mime, track->duration, again, sizeof(again))) {
+			play_failed(serial, subsoniccache_last_error());
+			return false;
+		}
+	}
+}
+
+// Starts `list[index]` and queues the whole list after it. Runs on the play
+// thread, from the copy the tap made.
+static void do_play(const subsonic_track_t *list, int count, int index, unsigned serial) {
+	if (index < 0 || index >= count) {
 		return;
 	}
 
-	const subsonic_track_t *track = &result_tracks[index];
+	const subsonic_track_t *track = &list[index];
 	if (!track->streamable) {
-		snprintf(result_error, sizeof(result_error), "%s", tr("stream_not_in_subscription"));
+		play_failed(serial, tr("stream_not_in_subscription"));
 		return;
 	}
 
 	// Whatever was downloading for another track is no longer needed: the
-	// bandwidth belongs to this one.
-	streamturn_abandon_all();
+	// bandwidth belongs to this one. Not this track's own download, though --
+	// the prefetch may already be fetching it, and cutting that off only to
+	// start it again would throw away what has arrived.
+	if (subsoniccache_downloading_id() != track->id) {
+		streamturn_abandon_all();
+	}
 
 	char url[SUBSONIC_URL_MAX];
 	char mime[64];
 	if (!subsonic_track_url(track, url, sizeof(url), mime, sizeof(mime))) {
-		const char *why = subsonic_last_error();
-		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+		play_failed(serial, subsonic_last_error());
 		return;
 	}
 
@@ -1444,9 +1760,20 @@ static void do_play(int index) {
 		// The cache now reports what went wrong: no card, no network, card
 		// full. The generic "download failed" is left only for the case where
 		// even it does not know.
-		const char *why = subsoniccache_last_error();
-		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+		if (!play_superseded(serial)) {
+			play_failed(serial, subsoniccache_last_error());
+		}
 		return;
+	}
+
+	// A format the player cannot read while it is still coming down (anything
+	// but FLAC and MP3) is played once it has all arrived. The tapped row shows
+	// its spinner meanwhile; a tap on another track gives this one up.
+	if (!subsoniccache_plays_growing(path) && !wait_until_complete(track, url, mime, path, serial)) {
+		return;
+	}
+	if (play_superseded(serial)) {
+		return; // another track was tapped while this one was starting
 	}
 
 	subsoniccache_note_played(path);
@@ -1469,8 +1796,8 @@ static void do_play(int index) {
 
 	queued_count = 0;
 	int start = 0;
-	for (int i = 0; i < result_count && queued_count < SUBSONIC_MAX_HELD; i++) {
-		if (!result_tracks[i].streamable) {
+	for (int i = 0; i < count && queued_count < SUBSONIC_MAX_HELD; i++) {
+		if (!list[i].streamable) {
 			continue; // unplayable: it does not go in the queue
 		}
 		if (i == index) {
@@ -1480,11 +1807,10 @@ static void do_play(int index) {
 			// predicted one.
 			snprintf(paths[queued_count], sizeof(paths[0]), "%s", path);
 		} else {
-			subsoniccache_path(result_tracks[i].id, subsonic_track_mime(&result_tracks[i]), paths[queued_count],
-							   sizeof(paths[0]));
+			subsoniccache_path(list[i].id, subsonic_track_mime(&list[i]), paths[queued_count], sizeof(paths[0]));
 		}
 		path_ptr[queued_count] = paths[queued_count];
-		queued_tracks[queued_count] = result_tracks[i];
+		queued_tracks[queued_count] = list[i];
 		queued_count++;
 	}
 
@@ -1506,6 +1832,9 @@ static void do_play(int index) {
 									 t->track_number, NULL, t->sid);
 	}
 
+	if (play_superseded(serial)) {
+		return;
+	}
 	device_state_play_list(path_ptr, queued_count, start);
 
 	// The cover last, with the music already playing: it is another download and
@@ -1514,7 +1843,7 @@ static void do_play(int index) {
 	subsoniccache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, track->cover, track->sid);
 
-	gui_post(play_started_async, NULL);
+	gui_post(play_started_async, (void *)(uintptr_t)serial);
 
 	// The following tracks are prefetched on their own thread.
 	prefetch_submit(start);
@@ -1807,16 +2136,223 @@ static void *prefetch_main(void *arg) {
 // the worker thread
 // ---------------------------------------------------------------------------
 
+static void *play_main(void *arg) {
+	(void)arg;
+	// The list the start works from: the tap's copy, taken whole so the next
+	// tap can write its own while this one runs.
+	static subsonic_track_t list[SUBSONIC_MAX_HELD];
+	for (;;) {
+		pthread_mutex_lock(&play_lock);
+		while (!play_pending) {
+			pthread_cond_wait(&play_ready, &play_lock);
+		}
+		int count = play_req_count;
+		int index = play_req_index;
+		unsigned serial = play_serial;
+		memcpy(list, play_req, (size_t)count * sizeof(list[0]));
+		play_pending = false;
+		pthread_mutex_unlock(&play_lock);
+
+		do_play(list, count, index, serial);
+	}
+	return NULL;
+}
+
+// A tap on a track: the list as it is on screen goes to the play thread, which
+// starts at once whatever the list worker is doing.
+static void play_request(int index) {
+	if (index < 0 || index >= result_count) {
+		return;
+	}
+	pthread_mutex_lock(&play_lock);
+	memcpy(play_req, result_tracks, (size_t)result_count * sizeof(play_req[0]));
+	play_req_count = result_count;
+	play_req_index = index;
+	play_serial++;
+	play_pending = true;
+	pthread_cond_signal(&play_ready);
+	pthread_mutex_unlock(&play_lock);
+
+	// The track starting before this tap no longer matters: its download
+	// gives way now, rather than when the play thread gets round to it -- unless
+	// it is the very track just tapped.
+	if (subsoniccache_downloading_id() != result_tracks[index].id) {
+		streamturn_abandon_all();
+	}
+
+	if (!play_thread_started) {
+		pthread_t thread;
+		if (pthread_create(&thread, NULL, play_main, NULL) == 0) {
+			pthread_detach(thread);
+			play_thread_started = true;
+		}
+	}
+}
+
+// --- A-Z jumps on a list longer than it can hold -------------------------
+//
+// The list holds a window of what the server lists, SUBSONIC_MAX_HELD long. A
+// letter outside it is found on the server: for albums by halving -- one album
+// asked for at a time, in the server's A-Z order -- and for artists from the
+// server's own index, in one request. Every position found is kept for the
+// session, so a letter is looked for once.
+
+// The strip's letter for a name as the server sorts it. Navidrome sorts album
+// names without a leading article from its default list -- "The Beauty Inside"
+// among the B's -- matched as written, so "a thousand years" stays under A
+// (the library's own rule, which ignores case, would file it under T). Then the
+// first character, which goes to library_index_letter() alone for its accent
+// folding and for what sorts past Z.
+static const char *const SORT_ARTICLES[] = {"The", "El", "La", "Los", "Las", "Le", "Les", "Os", "As", "O", "A"};
+
+static int bucket_of_name(const char *name) {
+	if (name) {
+		for (size_t a = 0; a < sizeof(SORT_ARTICLES) / sizeof(SORT_ARTICLES[0]); a++) {
+			size_t len = strlen(SORT_ARTICLES[a]);
+			if (strncmp(name, SORT_ARTICLES[a], len) == 0 && name[len] == ' ' && name[len + 1]) {
+				name += len + 1;
+				break;
+			}
+		}
+	}
+	char first[8] = "";
+	if (name && name[0]) {
+		unsigned char c = (unsigned char)name[0];
+		size_t len = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+		size_t i = 0;
+		while (i < len && name[i]) {
+			first[i] = name[i];
+			i++;
+		}
+		first[i] = '\0';
+	}
+	return library_index_slot(library_index_letter(first));
+}
+
+static int album_letter_off[LIBRARY_INDEX_BUCKETS];
+static int artist_letter_off[LIBRARY_INDEX_BUCKETS];
+static int artist_total = -1;
+
+static void letters_forget(void) {
+	for (int b = 0; b < LIBRARY_INDEX_BUCKETS; b++) {
+		album_letter_off[b] = -1;
+		artist_letter_off[b] = -1;
+	}
+	artist_total = -1;
+}
+
+// The letter of the album at `off` in the server's A-Z order; LIBRARY_INDEX_BUCKETS
+// past the end; -1 when the server did not answer.
+static int album_bucket_at(const char *type, int off) {
+	subsonic_album_t one;
+	int n = subsonic_album_list(type, off, &one, 1);
+	if (n < 0) {
+		return -1;
+	}
+	return n == 0 ? LIBRARY_INDEX_BUCKETS : bucket_of_name(one.title);
+}
+
+static int album_letter_offset(const char *type, int bucket) {
+	if (album_letter_off[bucket] >= 0) {
+		return album_letter_off[bucket];
+	}
+	// Bounded by the letters already found on either side.
+	int lo = 0, hi = -1;
+	for (int b = 0; b < LIBRARY_INDEX_BUCKETS; b++) {
+		int at = album_letter_off[b];
+		if (at < 0) {
+			continue;
+		}
+		if (b < bucket && at > lo) {
+			lo = at;
+		} else if (b > bucket && (hi < 0 || at < hi)) {
+			hi = at;
+		}
+	}
+	// No bound above: doubling steps from the lower one until the letter, or
+	// the end, has been passed.
+	if (hi < 0) {
+		int step = 256;
+		for (;;) {
+			int probe = lo + step;
+			int b = album_bucket_at(type, probe);
+			if (b < 0) {
+				return -1;
+			}
+			if (b >= bucket) {
+				hi = probe;
+				break;
+			}
+			lo = probe;
+			step *= 2;
+		}
+	}
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+		int b = album_bucket_at(type, mid);
+		if (b < 0) {
+			return -1;
+		}
+		if (b >= bucket) {
+			hi = mid;
+		} else {
+			lo = mid + 1;
+		}
+	}
+	album_letter_off[bucket] = lo;
+	return lo;
+}
+
+static int artist_letter_offset(int bucket) {
+	if (artist_total < 0) {
+		artist_total = subsonic_artist_firsts(bucket_of_name, artist_letter_off, LIBRARY_INDEX_BUCKETS);
+		if (artist_total < 0) {
+			return -1;
+		}
+	}
+	// A letter no artist starts with: the next one that some does.
+	for (int b = bucket; b < LIBRARY_INDEX_BUCKETS; b++) {
+		if (artist_letter_off[b] >= 0) {
+			return artist_letter_off[b];
+		}
+	}
+	return artist_total;
+}
+
+// The window from the letter `job->id` on, into the results (worker thread).
+static int letter_window(const job_t *job, int want) {
+	job_kind_t target = (job_kind_t)job->index;
+	int bucket = (int)job->id;
+	bool artists = target == JOB_ARTISTS;
+	int base = artists ? artist_letter_offset(bucket) : album_letter_offset(job->id_text, bucket);
+	if (base < 0) {
+		snprintf(result_error, sizeof(result_error), "%s", subsonic_last_error());
+		return 0;
+	}
+	int n = artists ? subsonic_artists(base, result_artists, want) : subsonic_album_list(job->id_text, base, result_albums, want);
+	if (n == 0 && base > 0) {
+		// Past the last letter in use: the end of the list, as the strip lands.
+		base = base > SUBSONIC_PAGE_LIMIT ? base - SUBSONIC_PAGE_LIMIT : 0;
+		n = artists ? subsonic_artists(base, result_artists, want) : subsonic_album_list(job->id_text, base, result_albums, want);
+	}
+	result_kind = target;
+	result_base = base;
+	snprintf(result_title, sizeof(result_title), "%.150s", artists ? tr("artists") : job->text);
+	return n < 0 ? 0 : n;
+}
+
 static void *worker_main(void *arg) {
 	(void)arg;
 
 	for (;;) {
 		pthread_mutex_lock(&job_lock);
+		worker_busy = false;
 		while (!have_pending) {
 			pthread_cond_wait(&job_ready, &job_lock);
 		}
 		job_t job = pending;
 		have_pending = false;
+		worker_busy = true;
 		pthread_mutex_unlock(&job_lock);
 
 		result_error[0] = '\0';
@@ -1841,6 +2377,7 @@ static void *worker_main(void *arg) {
 		if (job.kind != JOB_PLAY && off == 0) {
 			result_count = 0;
 			result_title[0] = '\0';
+			result_base = job.base;
 		}
 
 		int n = 0;
@@ -1900,17 +2437,19 @@ static void *worker_main(void *arg) {
 			snprintf(result_title, sizeof(result_title), "%s", tr("navidrome_recently_added"));
 			break;
 		case JOB_ALBUM_LIST:
-			n = subsonic_album_list(job.id_text, off, result_albums + off, want);
+			n = subsonic_album_list(job.id_text, job.base + off, result_albums + off, want);
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
 			break;
 		case JOB_ARTISTS:
-			n = subsonic_artists(off, result_artists + off, want);
+			n = subsonic_artists(job.base + off, result_artists + off, want);
 			snprintf(result_title, sizeof(result_title), "%s", tr("artists"));
+			break;
+		case JOB_LETTER:
+			n = letter_window(&job, want);
 			break;
 
 		case JOB_PLAY:
-			do_play(job.index);
-			break;
+			break; // playback runs on its own thread (play_main), never here
 
 		default:
 			break;
@@ -1957,10 +2496,114 @@ static void start_worker(void) {
 #define LIST_HISTORY_DEPTH 8
 static job_t list_history[LIST_HISTORY_DEPTH];
 static int list_history_len;
-static job_t current_list_job;
-static bool have_current_list;
 
-static bool job_is_list(job_kind_t kind) { return kind != JOB_PLAY && kind != JOB_LOGIN && kind != JOB_NONE; }
+// What each list in the history held when it was left, and where it was
+// scrolled to: back puts it up again at once, as it was, instead of asking the
+// server for it again behind the spinner.
+typedef struct {
+	job_kind_t kind;
+	int count;
+	void *items; // a copy of the result array the kind uses; NULL = none kept
+	char title[160];
+	bool page_more;
+	int32_t scroll_y;
+} list_snapshot_t;
+static list_snapshot_t list_snapshots[LIST_HISTORY_DEPTH];
+
+// The result array a kind of list is held in, and the size of one entry.
+static void *result_items(job_kind_t kind, size_t *size) {
+	switch (kind) {
+	case JOB_SEARCH_TRACKS:
+	case JOB_ALL_TRACKS:
+	case JOB_ALBUM_TRACKS:
+	case JOB_PLAYLIST_TRACKS:
+	case JOB_FAV_TRACKS:
+		*size = sizeof(result_tracks[0]);
+		return result_tracks;
+	case JOB_SEARCH_ALBUMS:
+	case JOB_FAV_ALBUMS:
+	case JOB_ARTIST_ALBUMS:
+	case JOB_ALBUM_LIST:
+	case JOB_FEATURED:
+		*size = sizeof(result_albums[0]);
+		return result_albums;
+	case JOB_SEARCH_ARTISTS:
+	case JOB_ARTISTS:
+		*size = sizeof(result_artists[0]);
+		return result_artists;
+	case JOB_USER_PLAYLISTS:
+		*size = sizeof(result_playlists[0]);
+		return result_playlists;
+	default:
+		*size = 0;
+		return NULL;
+	}
+}
+
+static void snapshot_free(int level) {
+	free(list_snapshots[level].items);
+	memset(&list_snapshots[level], 0, sizeof(list_snapshots[level]));
+}
+
+static void snapshots_free_from(int level) {
+	for (int i = level; i < LIST_HISTORY_DEPTH; i++) {
+		snapshot_free(i);
+	}
+}
+
+// Keeps the list on screen for history level `level`, on its way out.
+static void snapshot_take(int level) {
+	snapshot_free(level);
+	size_t size;
+	void *items = result_items(list_kind, &size);
+	if (!items || result_count <= 0 || page_loading) {
+		return;
+	}
+	list_snapshot_t *snap = &list_snapshots[level];
+	snap->items = malloc((size_t)result_count * size);
+	if (!snap->items) {
+		return; // short of memory: back will ask the server, as before
+	}
+	memcpy(snap->items, items, (size_t)result_count * size);
+	snap->kind = list_kind;
+	snap->count = result_count;
+	snprintf(snap->title, sizeof(snap->title), "%s", result_title);
+	snap->page_more = page_more;
+	snap->scroll_y = lv_obj_get_scroll_y(list_container);
+}
+
+// Puts history level `level` back on screen from what was kept. False when
+// nothing was kept, or the list worker is writing results right now.
+static bool snapshot_restore(int level) {
+	list_snapshot_t *snap = &list_snapshots[level];
+	size_t size;
+	void *items = result_items(snap->kind, &size);
+	if (!snap->items || !items) {
+		return false;
+	}
+	pthread_mutex_lock(&job_lock);
+	bool idle = !worker_busy && !have_pending;
+	pthread_mutex_unlock(&job_lock);
+	if (!idle) {
+		return false;
+	}
+	memcpy(items, snap->items, (size_t)snap->count * size);
+	result_kind = snap->kind;
+	result_count = snap->count;
+	result_from = 0;
+	result_error[0] = '\0';
+	snprintf(result_title, sizeof(result_title), "%s", snap->title);
+	fill_list(0);
+	page_loading = false;
+	page_more = snap->page_more;
+	lv_obj_update_layout(list_container);
+	lv_obj_scroll_to_y(list_container, snap->scroll_y, LV_ANIM_OFF);
+	art_request_visible();
+	snapshot_free(level);
+	return true;
+}
+
+static bool job_is_list(job_kind_t kind) { return kind != JOB_PLAY && kind != JOB_LOGIN && kind != JOB_NONE && kind != JOB_LETTER; }
 
 // Peek for the back-swipe guard: is there a step to consume inside the page?
 // It changes nothing -- it only keeps another screen from being drawn under the
@@ -1976,6 +2619,11 @@ static bool list_back_guard(void) {
 	// Re-submitted without stacking: this IS the step back.
 	have_current_list = true;
 	current_list_job = previous;
+	// As it was left, when it was kept: no request, no spinner.
+	if (snapshot_restore(list_history_len)) {
+		return true;
+	}
+	snapshot_free(list_history_len);
 	page_more = false;
 	page_loading = false;
 	start_worker();
@@ -1995,9 +2643,12 @@ static void run(const job_t *job, const char *waiting_text) {
 					strcmp(current_list_job.id_text, job->id_text) == 0 &&
 					strcmp(current_list_job.text, job->text) == 0;
 		if (have_current_list && !same && lv_screen_active() == list_screen && list_history_len < LIST_HISTORY_DEPTH) {
+			snapshot_take(list_history_len);
 			list_history[list_history_len++] = current_list_job;
 		} else if (lv_screen_active() != list_screen) {
 			list_history_len = 0; // entering from outside: the history restarts
+			snapshots_free_from(0);
+			letters_forget(); // the library may have changed since: positions are found afresh
 		}
 		current_list_job = *job;
 		have_current_list = true;
@@ -2040,6 +2691,13 @@ static void maybe_load_more(void) {
 	if (lv_obj_get_scroll_bottom(list_container) > lv_obj_get_height(list_container)) {
 		return;
 	}
+	load_next_page();
+}
+
+static void load_next_page(void) {
+	if (page_loading || !page_more || !have_current_list) {
+		return;
+	}
 	page_loading = true;
 	job_t job = current_list_job;
 	job.offset = result_count;
@@ -2070,9 +2728,11 @@ static void row_clicked_cb(lv_event_t *e) {
 	case JOB_ALBUM_TRACKS:
 	case JOB_PLAYLIST_TRACKS:
 	case JOB_FAV_TRACKS:
-		job.kind = JOB_PLAY;
-		job.index = index;
-		run(&job, NULL);
+		if (index == starting_index) {
+			return; // already starting: a second tap would only start it over
+		}
+		starting_show(lv_event_get_current_target(e), index);
+		play_request(index);
 		return;
 
 	case JOB_SEARCH_ALBUMS:
@@ -2483,6 +3143,7 @@ static void rate_pick(void *user) {
 	subsonic_track_t *t = &result_tracks[rate_index];
 	t->rating = stars;
 	subsonic_note_rating(t->sid, stars);
+	row_rating_show(rate_index);
 	navidromepage_rate_track(t->sid, stars, row_sync_done, (void *)(intptr_t)0);
 }
 
@@ -2568,6 +3229,15 @@ static void do_track_details(void *user) {
 		snprintf(text, sizeof(text), "%s", suffix);
 	}
 	tdetails_row("trackmenu_format", text);
+	// The file as the server keeps it, as the server states it.
+	if (t->bit_rate > 0) {
+		snprintf(text, sizeof(text), "%d kbps", t->bit_rate);
+		tdetails_row("trackmenu_bitrate", text);
+	}
+	if (t->size > 0) {
+		snprintf(text, sizeof(text), "%.1f MB", t->size / (1024.0 * 1024.0));
+		tdetails_row("trackmenu_size", text);
+	}
 	subsonic_account_t list[SUBSONIC_ACCOUNTS_MAX];
 	int n = subsonic_accounts(list, SUBSONIC_ACCOUNTS_MAX);
 	for (int i = 0; i < n; i++) {
@@ -2770,6 +3440,45 @@ static void do_track_download(void *user) {
 	download_queued_async((void *)(intptr_t)queued);
 }
 
+void navidromepage_server_name(char *out, size_t size) { active_server_name(out, size); }
+
+bool navidromepage_track_file(const char *path, long *size, int *kbps) {
+	if (!path || !subsoniccache_owns(path)) {
+		return false;
+	}
+	long id = subsoniccache_track_id(path);
+	for (int i = 0; i < queued_count; i++) {
+		if (queued_tracks[i].id == id) {
+			*size = queued_tracks[i].size;
+			*kbps = queued_tracks[i].bit_rate;
+			return queued_tracks[i].size > 0 || queued_tracks[i].bit_rate > 0;
+		}
+	}
+	return false;
+}
+
+bool navidromepage_download_playing(void) {
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0] || !subsoniccache_owns(state.current_file)) {
+		return false;
+	}
+	// The playing file is a cache file named after its track: the track itself
+	// is the one in the queue with that id, whichever server it came from.
+	long id = subsoniccache_track_id(state.current_file);
+	for (int i = 0; i < queued_count; i++) {
+		if (queued_tracks[i].id == id) {
+			char server[64];
+			active_server_name(server, sizeof(server));
+			subsonicdl_set_root(storage_sd_root());
+			int queued = subsonicdl_add(&queued_tracks[i], 1, SUBSONICDL_SONG, NULL, NULL, NULL, server, NULL);
+			download_queued_async((void *)(intptr_t)queued);
+			return true;
+		}
+	}
+	return false;
+}
+
 // An album or a playlist: its tracks are asked for on a thread, then queued.
 typedef struct {
 	bool playlist;
@@ -2864,6 +3573,8 @@ static lv_obj_t *qsettings_screen;
 static lv_obj_t *qsettings_title;
 static lv_obj_t *quality_pills[QUALITY_COUNT];
 static lv_obj_t *scrobble_switch;
+static lv_obj_t *az_pinned_switch;
+static lv_obj_t *rating_switch;
 static int settings_index = -1; // the saved server the page is for
 
 static bool settings_account(subsonic_account_t *out) {
@@ -2892,6 +3603,12 @@ static void quality_refresh(void) {
 	if (scrobble_switch) {
 		lv_obj_set_state(scrobble_switch, LV_STATE_CHECKED, !known || a.scrobble);
 	}
+	if (az_pinned_switch) {
+		lv_obj_set_state(az_pinned_switch, LV_STATE_CHECKED, known && a.az_pinned);
+	}
+	if (rating_switch) {
+		lv_obj_set_state(rating_switch, LV_STATE_CHECKED, !known || a.rating);
+	}
 }
 
 static void quality_pick_cb(lv_event_t *e) {
@@ -2911,6 +3628,21 @@ static void scrobble_cb(lv_event_t *e) {
 	if (settings_account(&a)) {
 		subsonic_account_settings(settings_index, a.format, lv_obj_has_state(scrobble_switch, LV_STATE_CHECKED));
 	}
+}
+
+static void az_pinned_cb(lv_event_t *e) {
+	(void)e;
+	subsonic_account_set_flag(settings_index, SUBSONIC_FLAG_AZ_PINNED, lv_obj_has_state(az_pinned_switch, LV_STATE_CHECKED));
+	// The server in use's strip follows at once (another's waits for its turn).
+	azindex_set_pinned(list_az, az_pinned());
+	az_update();
+}
+
+static void rating_cb(lv_event_t *e) {
+	(void)e;
+	subsonic_account_set_flag(settings_index, SUBSONIC_FLAG_RATING, lv_obj_has_state(rating_switch, LV_STATE_CHECKED));
+	player_refresh_now_playing();
+	row_ratings_refresh();
 }
 
 static void do_remove(void *user) {
@@ -3042,6 +3774,8 @@ static void build_settings_page(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(auto_note, &font_ui_18, 0);
 
 	settingsrow_toggle(container, "navidrome_scrobble", &scrobble_switch, scrobble_cb);
+	settingsrow_toggle(container, "navidrome_az_pinned", &az_pinned_switch, az_pinned_cb);
+	settingsrow_toggle(container, "navidrome_player_rating", &rating_switch, rating_cb);
 	settingsrow_action(container, "navidrome_remove_server", remove_cb, NULL);
 
 	quality_refresh();
@@ -3069,6 +3803,8 @@ static lv_obj_t *types_screen;
 static void account_changed(void) {
 	subsoniccache_clear();
 	qobuzart_clear();
+	letters_forget(); // the other server's letter positions
+	azindex_set_pinned(list_az, az_pinned());
 	rebuild_home();
 	servers_refresh();
 }
@@ -3399,6 +4135,11 @@ static void build_list_page(gui_config_t *cfg) {
 	lv_obj_set_hidden(list_empty, true);
 
 	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
+	list_az = azindex_create(list_screen, cfg, list_container, LIST_ROW_H + lv_obj_get_style_pad_row(list_container, LV_PART_MAIN), art_request_visible);
+	azindex_set_missing(list_az, az_missing);
+	azindex_set_pinned(list_az, az_pinned());
+	list_pad_right = lv_obj_get_style_pad_right(list_container, LV_PART_MAIN);
+	letters_forget();
 	switcher_attach_back_gesture(list_screen);
 	switcher_set_back_guard(list_screen, list_back_guard);
 	switcher_set_back_guard_peek(list_screen, list_back_has_step);

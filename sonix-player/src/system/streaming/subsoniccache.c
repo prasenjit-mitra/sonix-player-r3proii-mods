@@ -133,16 +133,49 @@ bool subsoniccache_has(long track_id, const char *mime, char *out, size_t size) 
 }
 
 bool subsoniccache_find(long track_id, char *out, size_t size) {
-	static const char *const MIMES[] = {"audio/flac", "audio/mpeg", "audio/mp4", "audio/wav"};
-	for (size_t i = 0; i < sizeof(MIMES) / sizeof(MIMES[0]); i++) {
-		if (subsoniccache_has(track_id, MIMES[i], out, size)) {
-			return true;
-		}
-	}
 	if (out && size) {
 		out[0] = '\0';
 	}
-	return false;
+	if (!subsoniccache_ready() || track_id == 0) {
+		return false;
+	}
+	// Whatever the server sent: a Subsonic server streams the file as it is
+	// kept, and that is Opus, M4A, Ogg, APE, WavPack or DSD as often as FLAC or
+	// MP3. So the directory is asked for "<id>.<extension>" rather than a fixed
+	// list of extensions: a list missed every other format, and a finished
+	// Opus track was never found -- playback stopped at the end of what had
+	// been read and waited for ever for a file that was already there.
+	char prefix[32];
+	int plen = snprintf(prefix, sizeof(prefix), "%ld.", track_id);
+	DIR *d = opendir(cache_dir);
+	if (!d) {
+		return false;
+	}
+	bool found = false;
+	struct dirent *e;
+	while (!found && (e = readdir(d)) != NULL) {
+		if (strncmp(e->d_name, prefix, (size_t)plen) != 0) {
+			continue;
+		}
+		const char *ext = e->d_name + plen;
+		// The track itself: one extension, not a sidecar (.jpg, .tags, a .tmp
+		// being written) and not the marker of a download still running.
+		if (!ext[0] || strchr(ext, '.') || strcmp(ext, "jpg") == 0 || strcmp(ext, "tags") == 0 || strcmp(ext, "tmp") == 0) {
+			continue;
+		}
+		found = subsoniccache_has(track_id, ext, out, size);
+	}
+	closedir(d);
+	return found;
+}
+
+bool subsoniccache_plays_growing(const char *path) {
+	// The decoders that read a file still being written (decode.c opens FLAC
+	// and MP3 through growfile, which waits for the bytes not there yet). Every
+	// other decoder reads the file as it stands: started early it finds a short
+	// file, takes its length from what has arrived, and stops there.
+	const char *dot = path ? strrchr(path, '.') : NULL;
+	return dot && (strcasecmp(dot + 1, "flac") == 0 || strcasecmp(dot + 1, "mp3") == 0);
 }
 
 // mkdir -p over the two levels needed (.local, then the cache directory).
