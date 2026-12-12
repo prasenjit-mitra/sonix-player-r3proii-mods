@@ -61,6 +61,52 @@ static void action_cb(lv_event_t *e) {
 #define TILE_ICON_CHILD 0
 #define TILE_LABEL_CHILD 1
 
+#define TILE_PAD 8 // round the tile's content, and between the picture and the caption
+
+// Fits a tile's caption and picture into its fixed height. The caption takes
+// the largest bold size that holds it on one line; only when even the smallest
+// needs two lines (a long translation) does the picture shrink to make room.
+// Measured with the font as this build renders it: the player draws text a
+// little wider than the simulator, and a caption that fitted in one turned two
+// lines on the other and was cut off top and bottom.
+static void fit_tile(lv_obj_t *tile) {
+	lv_obj_t *icon = lv_obj_get_child(tile, TILE_ICON_CHILD);
+	lv_obj_t *label = lv_obj_get_child(tile, TILE_LABEL_CHILD);
+	if (!icon || !label) {
+		return;
+	}
+	int32_t inner_w = lv_obj_get_style_width(tile, 0) - 2 * TILE_PAD;
+	int32_t inner_h = lv_obj_get_style_height(tile, 0) - 2 * TILE_PAD;
+	const char *text = lv_label_get_text(label);
+	static const lv_font_t *const SIZES[] = {&font_ui_24_bold, &font_ui_22_bold, &font_ui_20_bold};
+
+	const lv_font_t *font = SIZES[2];
+	for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]); i++) {
+		lv_point_t one;
+		lv_text_get_size(&one, text, SIZES[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		if (one.x <= inner_w) {
+			font = SIZES[i];
+			break;
+		}
+	}
+	lv_obj_set_style_text_font(label, font, 0);
+
+	// The caption as it will wrap at that size, and what is left for the picture.
+	lv_point_t wrapped;
+	lv_text_get_size(&wrapped, text, font, 0, 0, inner_w, LV_TEXT_FLAG_NONE);
+	const lv_image_dsc_t *src = lv_image_get_src(icon);
+	int32_t natural = src ? (int32_t)src->header.h : 0;
+	int32_t room = inner_h - TILE_PAD - wrapped.y;
+	if (natural > 0 && room < natural) {
+		int32_t side = room > 24 ? room : 24;
+		lv_obj_set_size(icon, side, side);
+		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_STRETCH);
+	} else {
+		lv_obj_set_size(icon, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_DEFAULT);
+	}
+}
+
 void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, const char *label) {
 	if (!grid || index < 0 || index >= (int)lv_obj_get_child_count(grid)) {
 		return;
@@ -75,6 +121,7 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 	if (label) {
 		lv_label_set_text(lv_obj_get_child(tile, TILE_LABEL_CHILD), tr(label));
 	}
+	fit_tile(tile);
 }
 
 static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
@@ -84,7 +131,7 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_add_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(tile, TILE_RADIUS, 0);
 	lv_obj_set_style_shadow_width(tile, 0, 0);
-	lv_obj_set_style_pad_all(tile, 8, 0);
+	lv_obj_set_style_pad_all(tile, TILE_PAD, 0);
 
 	// Presses bubble up to the grid so a swipe can start on a tile: the whole
 	// page has to be draggable, not just the gaps between the tiles.
@@ -92,7 +139,7 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 
 	lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(tile, 8, 0);
+	lv_obj_set_style_pad_gap(tile, TILE_PAD, 0);
 	lv_obj_set_scrollable(tile, false);
 
 	// The tile artwork keeps its own colours, so unlike the interface glyphs it
@@ -109,6 +156,7 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_set_style_text_font(label, &font_ui_24_bold, 0);
 	lv_obj_set_width(label, lv_pct(100));
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+	fit_tile(tile);
 
 	if (entry->target) {
 		lv_obj_add_event_cb(tile, switch_screen_cb, LV_EVENT_CLICKED, *entry->target);
