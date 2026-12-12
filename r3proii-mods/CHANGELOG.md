@@ -39,6 +39,17 @@ HiBy R3 Pro II only. Everything below is added on top of it.
 - **Icons:** the Recently played and server icons are centred properly.
 - **Search:** the "Tracks" filter on the Qobuz, Tidal and Subsonic search pages showed its
   internal name ("tracks_2").
+- **Subsonic playback, every format:** Opus, M4A and other formats play in full (they looped
+  over their first seconds and then stopped); a tapped track starts at once, with a spinner on
+  its row until the music plays, and a second tap no longer restarts it.
+- **Subsonic lists:** back to a list returns to it instantly, where you left it. Albums and
+  Artists have the A–Z strip, which reaches every letter however large the library.
+- **Subsonic ratings:** track rows show their rating (★ 4), and a per-server **Ratings** switch
+  turns the stars, badges and Rate on or off. **Always show the A-Z strip** is per server too.
+- **Subsonic details:** file size and bitrate as the server states them; the source names the
+  server. **Download** is in the player's menu as well.
+- **Tiles:** captions fit the tile on the player (Smart playlists' "Recently added" and
+  "Recently played" were cut off).
 
 ## 1.3.4-r3proii.1
 
