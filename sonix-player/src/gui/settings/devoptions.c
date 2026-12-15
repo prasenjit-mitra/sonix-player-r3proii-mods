@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "lvgl/lvgl.h"
 
@@ -136,6 +137,33 @@ static void update_adb_row(void) {
 	}
 }
 
+static int32_t text_width(const char *text, const lv_font_t *font) {
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	return size.x;
+}
+
+// The path on one line, cut from the front when it is wider than the label:
+// the file's name and its folder are what anybody looking for it needs, the
+// mount point before them is the same on every player.
+static void set_path_text(lv_obj_t *label, const char *path) {
+	const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+	lv_obj_update_layout(label);
+	int32_t room = lv_obj_get_content_width(label);
+	if (room <= 0 || text_width(path, font) <= room) {
+		lv_label_set_text(label, path);
+		return;
+	}
+	static const char ellipsis[] = "\xE2\x80\xA6"; // …
+	int32_t ellipsis_w = text_width(ellipsis, font);
+	size_t len = strlen(path);
+	size_t from = 0;
+	while (from < len && text_width(path + from, font) + ellipsis_w > room) {
+		from++;
+	}
+	lv_label_set_text_fmt(label, "%s%s", ellipsis, path + from);
+}
+
 // The path only means something while the log is actually being written.
 // With logging on, the name moves up to the top of the row and the path
 // slides in underneath as its subtitle; off, the row looks like any other.
@@ -150,8 +178,8 @@ static void show_path(lv_obj_t *toggle, lv_obj_t *name_label, lv_obj_t *path_lab
 
 	if (path_label && name_label) {
 		if (on) {
-			lv_label_set_text(path_label, path);
 			lv_obj_set_hidden(path_label, false);
+			set_path_text(path_label, path);
 			lv_obj_align(name_label, LV_ALIGN_TOP_LEFT, 0, 0);
 		} else {
 			lv_obj_set_hidden(path_label, true);
@@ -174,8 +202,12 @@ static void update_bt_log_row(void) {
 // when asked to send the log, and only shown while the log is being written.
 static lv_obj_t *add_path_label(lv_obj_t *card) {
 	lv_obj_t *label = lv_label_create(card);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+	// One line, always: a long path wrapped onto a second one and grew up into
+	// the name above it (LV_LABEL_LONG_DOT wraps before it cuts). set_path_text()
+	// fits it to the line.
+	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
 	lv_obj_set_width(label, lv_pct(72));
+	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_18));
 	lv_obj_add_style(label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(label, &font_ui_18, 0);
 	lv_obj_align(label, LV_ALIGN_BOTTOM_LEFT, 0, 0);

@@ -58,6 +58,10 @@ typedef enum {
 	PLAYER_LAYOUT_STANDARD = 0,
 	PLAYER_LAYOUT_ALTERNATIVE = 1,
 	PLAYER_LAYOUT_STUDIO = 2,
+	// HiBy's own now-playing screen: the sleeve from edge to edge under a
+	// centred title, its controls over the foot of the picture, and thin
+	// glyphs below a yellow bar. Studio's machinery, arranged differently.
+	PLAYER_LAYOUT_HIBY = 3,
 } player_layout_t;
 
 player_layout_t player_layout_get(void);
@@ -109,6 +113,14 @@ bool player_sheet_is_open(void);
 // tap handlers on the pages behind check this so that swiping the player in
 // across a button does not also press it.
 bool player_sheet_drag_active(void);
+
+// The player put away down into the mini player, and brought back up out of
+// it (miniplayer.h): sliding down off the page and up over it, where
+// player_sheet_close() and player_sheet_open() slide it sideways.
+void player_sheet_minimize(void);
+void player_sheet_expand(void);
+// True while either of those is under way.
+bool player_sheet_moving(void);
 void player_sheet_open(bool animate);
 void player_sheet_close(bool animate);
 

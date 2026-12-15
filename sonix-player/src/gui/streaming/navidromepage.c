@@ -2995,6 +2995,8 @@ static void build_login_page(gui_config_t *cfg) {
 
 	server_field = make_field(login_screen, cfg, "navidrome_server_address", top);
 	user_field = make_field(login_screen, cfg, "navidrome_username", top + 72);
+	keyboard_set_field_kind(server_field, KEYBOARD_KIND_ADDRESS);
+	keyboard_set_field_kind(user_field, KEYBOARD_KIND_LOGIN);
 	password_field = make_field(login_screen, cfg, "password", top + 144);
 
 	keyboard_style_password(password_field, 0);

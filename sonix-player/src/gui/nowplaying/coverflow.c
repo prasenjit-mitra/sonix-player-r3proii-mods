@@ -440,7 +440,7 @@ static uint16_t *face_from_cover(const cover_image_t *cover) {
 	if (!face) {
 		return NULL;
 	}
-	face_fill(face, theme()->surface);
+	face_fill(face, theme_dark()->surface);
 	face_draw_cover(face, cover);
 	return face;
 }
@@ -530,8 +530,8 @@ static bool placeholder_create(void) {
 	if (!src) {
 		return false;
 	}
-	face_fill(src, theme()->surface);
-	face_draw_glyph(src, &icon_album_big, theme()->text_secondary, 90);
+	face_fill(src, theme_dark()->surface);
+	face_draw_glyph(src, &icon_album_big, theme_dark()->text_secondary, 90);
 	ph[0].face = ph[1].face = src; // [0] owns it
 	ph[0].item = ph[1].item = -1;
 	bool ok = warp_build(&ph[0].warp[0], 0, 0, src);
@@ -1444,7 +1444,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 12, 0);
 	lv_obj_set_style_radius(row, 8, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_add_style(row, &theme_style_dark_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_clickable(row, true);
 	lv_obj_add_event_cb(row, track_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(number - 1));
@@ -1455,7 +1455,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_t *num = lv_label_create(row);
 	lv_obj_set_width(num, 26);
 	lv_obj_set_style_text_align(num, LV_TEXT_ALIGN_RIGHT, 0);
-	lv_obj_add_style(num, &theme_style_text_dim, 0);
+	lv_obj_add_style(num, &theme_style_dark_text_dim, 0);
 	lv_obj_set_style_text_font(num, &font_ui_18, 0);
 	lv_label_set_text_fmt(num, "%d", number);
 
@@ -1464,7 +1464,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_flex_grow(label, 1);
 	// One line, always: LV_LABEL_LONG_DOT wraps before it truncates.
 	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_20));
-	lv_obj_set_style_text_color(label, theme()->text_primary, 0);
+	lv_obj_set_style_text_color(label, theme_dark()->text_primary, 0);
 	lv_obj_set_style_text_font(label, &font_ui_20, 0);
 	lv_label_set_text(label, name ? name : "");
 
@@ -1487,7 +1487,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_clickable(star, false);
 	lv_obj_t *stars = lv_label_create(rating);
 	lv_label_set_text(stars, "");
-	lv_obj_add_style(stars, &theme_style_text_dim, 0);
+	lv_obj_add_style(stars, &theme_style_dark_text_dim, 0);
 	lv_obj_set_style_text_font(stars, &font_ui_18, 0);
 	lv_obj_set_hidden(rating, true);
 	fill->rating[number - 1] = rating;
@@ -1495,7 +1495,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	// The length, against the right edge; the title is cut before it. Before
 	// the hairline, which has to stay the row's last child (see back_fill).
 	lv_obj_t *duration = lv_label_create(row);
-	lv_obj_add_style(duration, &theme_style_text_dim, 0);
+	lv_obj_add_style(duration, &theme_style_dark_text_dim, 0);
 	lv_obj_set_style_text_font(duration, &font_ui_18, 0);
 	lv_label_set_text(duration, "");
 	lv_obj_set_hidden(duration, true);
@@ -1507,7 +1507,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_t *sep = lv_obj_create(row);
 	lv_obj_remove_style_all(sep);
 	lv_obj_set_size(sep, lv_pct(100), 1);
-	lv_obj_set_style_bg_color(sep, theme()->text_secondary, 0);
+	lv_obj_set_style_bg_color(sep, theme_dark()->text_secondary, 0);
 	lv_obj_set_style_bg_opa(sep, LV_OPA_20, 0);
 	lv_obj_set_ignore_layout(sep, true);
 	lv_obj_align(sep, LV_ALIGN_BOTTOM_MID, 0, 0);
@@ -1973,7 +1973,7 @@ static void buffers_free(void) {
 }
 
 static bool buffers_alloc(void) {
-	bg = rgb565_of(theme()->screen_bg);
+	bg = rgb565_of(theme_dark()->screen_bg);
 	if (!placeholder_create()) {
 		buffers_free();
 		return false;
@@ -2034,6 +2034,8 @@ static bool sheet_prepare(void) {
 	lv_obj_move_foreground(sheet);
 	// The clock, battery and volume belong over the sheet, not under it.
 	topbar_bring_to_front();
+	// Dark in either theme, as the sheet is, and the bar with it.
+	topbar_tint_overlay(true, theme_dark()->panel, theme_dark()->text_primary);
 	return true;
 }
 
@@ -2048,6 +2050,7 @@ static void sheet_park(void) {
 	if (!sheet_ready) {
 		return;
 	}
+	topbar_tint_overlay(false, lv_color_black(), lv_color_white());
 	flip_close(false);
 	back_close_index();
 	remember_centre();
@@ -2467,6 +2470,7 @@ static void refresh_theme(void) {
 	if (!sheet_ready) {
 		return;
 	}
+	topbar_tint_overlay(true, theme_dark()->panel, theme_dark()->text_primary);
 	flip_close(false);
 	stop_anim();
 	buffers_free();
@@ -2509,7 +2513,7 @@ void coverflow_init(gui_config_t *cfg) {
 
 	sheet = lv_obj_create(lv_layer_top());
 	lv_obj_remove_style_all(sheet);
-	lv_obj_add_style(sheet, &theme_style_screen, 0);
+	lv_obj_add_style(sheet, &theme_style_dark_screen, 0);
 	lv_obj_set_size(sheet, cfg->screen_width, cfg->screen_height);
 	lv_obj_set_pos(sheet, 0, sheet_h);
 	lv_obj_set_scrollable(sheet, false);
@@ -2532,7 +2536,7 @@ void coverflow_init(gui_config_t *cfg) {
 
 	lv_obj_t *bar = lv_image_create(bar_hit);
 	lv_image_set_src(bar, &icon_control_center_line);
-	lv_obj_add_style(bar, &theme_style_icon, 0);
+	lv_obj_add_style(bar, &theme_style_dark_icon, 0);
 	lv_obj_set_style_image_opa(bar, LV_OPA_60, 0);
 	lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
 
@@ -2568,18 +2572,18 @@ void coverflow_init(gui_config_t *cfg) {
 	}
 
 	int label_y = viewport_y + cover_y + out_h + 8;
-	title_label = make_label(&font_ui_24, &theme_style_text);
+	title_label = make_label(&font_ui_24, &theme_style_dark_text);
 	lv_obj_set_y(title_label, label_y);
-	sub_label = make_label(&font_ui_18, &theme_style_text_dim);
+	sub_label = make_label(&font_ui_18, &theme_style_dark_text_dim);
 	lv_obj_set_y(sub_label, label_y + title_h);
-	info_label = make_label(&font_ui_18, &theme_style_text_dim);
+	info_label = make_label(&font_ui_18, &theme_style_dark_text_dim);
 	lv_obj_set_y(info_label, label_y + title_h + lv_font_get_line_height(&font_ui_18) + 4);
 
 	empty_label = lv_label_create(sheet);
 	lv_label_set_long_mode(empty_label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(empty_label, cfg->screen_width - 2 * cfg->padding);
 	lv_obj_set_style_text_align(empty_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(empty_label, &theme_style_text_dim, 0);
+	lv_obj_add_style(empty_label, &theme_style_dark_text_dim, 0);
 	lv_label_set_text(empty_label, tr("library_empty_note"));
 	lv_obj_align(empty_label, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_hidden(empty_label, true);
@@ -2610,7 +2614,7 @@ void coverflow_init(gui_config_t *cfg) {
 	lv_obj_set_clickable(back_clip, false); // a tap beside the card is still the veil's
 
 	back_card = lv_obj_create(back_clip);
-	lv_obj_add_style(back_card, &theme_style_card, 0);
+	lv_obj_add_style(back_card, &theme_style_dark_card, 0);
 	lv_obj_set_size(back_card, CF_BACK_W, CF_BACK_H_MIN);
 	lv_obj_set_style_radius(back_card, CF_BACK_RADIUS, 0);
 	// theme_style_card sets three colours and nothing else, so what LVGL's own
@@ -2653,13 +2657,13 @@ void coverflow_init(gui_config_t *cfg) {
 	back_title = lv_label_create(back_body);
 	lv_label_set_long_mode(back_title, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(back_title, lv_pct(100));
-	lv_obj_add_style(back_title, &theme_style_text, 0);
+	lv_obj_add_style(back_title, &theme_style_dark_text, 0);
 	lv_obj_set_style_text_font(back_title, &font_ui_24_bold, 0);
 
 	back_sub = lv_label_create(back_body);
 	lv_label_set_long_mode(back_sub, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(back_sub, lv_pct(100));
-	lv_obj_add_style(back_sub, &theme_style_text_dim, 0);
+	lv_obj_add_style(back_sub, &theme_style_dark_text_dim, 0);
 	lv_obj_set_style_text_font(back_sub, &font_ui_18, 0);
 	lv_obj_set_style_pad_top(back_sub, 2, 0);
 	lv_obj_set_style_pad_bottom(back_sub, 12, 0);

@@ -32,6 +32,15 @@ extern lv_style_t theme_style_icon;
 extern lv_style_t theme_style_switch;
 extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome icons
 
+// The same styles for a page that stays dark whatever the theme (Cover Flow),
+// filled from theme_dark() below.
+extern lv_style_t theme_style_dark_screen;
+extern lv_style_t theme_style_dark_card;
+extern lv_style_t theme_style_dark_card_pressed;
+extern lv_style_t theme_style_dark_text;
+extern lv_style_t theme_style_dark_text_dim;
+extern lv_style_t theme_style_dark_icon;
+
 // A plain accent-coloured fill. Anything that has to follow the accent colour
 // without the page repainting it adds this instead of setting the colour by
 // hand: the sliders' filled part, the pill buttons. A hand-set colour is a
@@ -66,6 +75,10 @@ void theme_notify_screen_shown(lv_obj_t *screen);
 
 const theme_palette_t *theme(void);
 bool theme_is_dark(void);
+// The palette of a page that stays dark whatever the theme: the one in force
+// when that is dark already (tint and all) or the e-ink look, the dark preset
+// otherwise.
+const theme_palette_t *theme_dark(void);
 
 // Switches between the two presets and repaints the UI.
 void theme_toggle(void);

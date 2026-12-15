@@ -2008,6 +2008,7 @@ static void build_login_page(gui_config_t *cfg) {
 	int top = settingsrow_content_top(cfg);
 
 	user_field = make_field(login_screen, cfg, "qobuz_username_or_email", top);
+	keyboard_set_field_kind(user_field, KEYBOARD_KIND_LOGIN);
 	password_field = make_field(login_screen, cfg, "password", top + 78);
 
 	// The password as on any modern system: dots from the first keystroke, and

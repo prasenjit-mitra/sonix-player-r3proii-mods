@@ -27,6 +27,8 @@
 
 static lv_obj_t *back_btn;
 static lv_obj_t *back_btn_icon;
+// The player's HiBy arrangement: a thin chevron pointing down, with no halo.
+static bool chevron_down;
 
 // Chevron colour state: white only when it sits over the player's dark
 // artwork backdrop (see back_btn_over_cover / back_btn_player_mode).
@@ -52,11 +54,25 @@ static int8_t back_btn_top_bar_height;
 // air it keeps instead, and what the player's own header row is aligned to.
 #define BACK_BTN_PLAYER_TOP 14
 
+// The player's HiBy arrangement has its chevron on a line of its own, between
+// the title and the artist, and nearer the edge than any page's header row:
+// this is how far from where the button would otherwise sit.
+#define BACK_BTN_HIBY_DX (-10)
+#define BACK_BTN_HIBY_DY (-22)
+
 // Whether the status bar stays up over the player too (back_btn_player_below_bar).
 static bool player_bar_shown;
 
 // How far down the chevron sits on the player.
 static int player_top(void) { return player_bar_shown ? back_btn_top_bar_height : BACK_BTN_PLAYER_TOP; }
+
+// True while the back button is the player's HiBy chevron, on the player.
+static bool back_btn_hiby(void) { return chevron_down && chevron_in_player; }
+
+// The HiBy arrangement puts its head away, chevron and all, until the sleeve is
+// tapped (back_btn_player_tuck).
+static bool chevron_tucked;
+static bool back_btn_tucked(void) { return chevron_tucked && chevron_down; }
 
 static void place_back_btn(bool below_top_bar) {
 	// Same offsets as the corner buttons on the right (playlists, settings,
@@ -64,8 +80,13 @@ static void place_back_btn(bool below_top_bar) {
 	// the player (below_top_bar false) the status bar is not there to sit
 	// under, so the chevron takes the offset above -- unless the bar has been
 	// asked to stay up there too, and then it goes under it as anywhere else.
+	int x = back_btn_padding;
 	int y = back_btn_padding + (below_top_bar ? back_btn_top_bar_height : player_top());
-	lv_obj_align(back_btn, LV_ALIGN_TOP_LEFT, back_btn_padding, y);
+	if (back_btn_hiby()) {
+		x += BACK_BTN_HIBY_DX;
+		y += BACK_BTN_HIBY_DY;
+	}
+	lv_obj_align(back_btn, LV_ALIGN_TOP_LEFT, x, y);
 }
 
 // Where the back button goes. A page can be reached by more than one route --
@@ -180,10 +201,17 @@ static void back_btn_set_drag_offset(int32_t x) {
 void back_btn_translate(int32_t x) { back_btn_set_drag_offset(x); }
 
 int back_btn_centre_y(void) {
-	if (!back_btn) {
-		return back_btn_padding + player_top();
+	int y = back_btn_padding + player_top();
+	if (chevron_down) {
+		// The player's HiBy arrangement lays its head out against the
+		// chevron's line whenever that is the arrangement in force, open or
+		// closed: the button itself only moves there once the sheet is up.
+		y += BACK_BTN_HIBY_DY;
 	}
-	return back_btn_padding + player_top() + lv_obj_get_height(back_btn) / 2;
+	if (!back_btn) {
+		return y;
+	}
+	return y + lv_obj_get_height(back_btn) / 2;
 }
 
 void back_btn_player_below_bar(bool below) {
@@ -268,15 +296,24 @@ static void back_underlay_build(void) {
 	// The page underneath shows its own chevron, exactly as it will once the
 	// drag lands on it -- every page except the main menu has one. The global
 	// floating button is busy riding the page being dragged, so the underlay
-	// carries a plain copy at the same spot.
-	if (target != main_menu_screen) {
+	// carries a plain copy at the same spot. Not of a chevron the player has
+	// tucked away with its head (HiBy's).
+	if (target != main_menu_screen && !(going_to_player && back_btn_tucked())) {
 		lv_obj_t *chevron = lv_image_create(back_underlay);
 		lv_image_set_src(chevron, &icon_chevron_left);
 		// The same two placements as place_back_btn(): the player's own offset
 		// where there is no status bar, the status bar's height everywhere else.
-		int y = back_btn_padding + (going_to_player ? BACK_BTN_PLAYER_TOP : back_btn_top_bar_height);
-		lv_obj_set_pos(chevron, back_btn_padding + 10, y + 10);
-		if (going_to_player && chevron_over_cover) {
+		int x = back_btn_padding + 10;
+		int y = back_btn_padding + (going_to_player ? BACK_BTN_PLAYER_TOP : back_btn_top_bar_height) + 10;
+		if (going_to_player && chevron_down) {
+			// The player's HiBy chevron, where that arrangement keeps it: down
+			// on its own line under the status bar.
+			lv_image_set_src(chevron, &icon_hiby_chevron_down);
+			x = back_btn_padding + BACK_BTN_HIBY_DX + (BACK_BTN_SIZE - icon_hiby_chevron_down.header.w) / 2;
+			y = back_btn_padding + back_btn_top_bar_height + BACK_BTN_HIBY_DY + (BACK_BTN_SIZE - icon_hiby_chevron_down.header.h) / 2;
+		}
+		lv_obj_set_pos(chevron, x, y);
+		if (going_to_player && (chevron_over_cover || chevron_down)) {
 			lv_obj_set_style_image_recolor(chevron, lv_color_white(), 0);
 		} else {
 			lv_obj_set_style_image_recolor(chevron, theme()->text_primary, 0);
@@ -646,7 +683,13 @@ void back_btn_cb(lv_event_t *e) {
 	// The player sits on top of everything else, so it is what the chevron
 	// dismisses first.
 	if (player_sheet_is_open()) {
-		player_sheet_close(true);
+		// HiBy's chevron points down: it puts the player away into the mini
+		// player, as music apps do. The others slide it off to the side.
+		if (back_btn_hiby()) {
+			player_sheet_minimize();
+		} else {
+			player_sheet_close(true);
+		}
 		return;
 	}
 
@@ -697,11 +740,20 @@ static void chevron_apply_color(void) {
 	if (!back_btn_icon) {
 		return;
 	}
+	// Down only in the player, and only in the arrangement that asks for it.
+	lv_image_set_src(back_btn_icon, chevron_down && chevron_in_player ? &icon_hiby_chevron_down : &icon_chevron_left);
 	// Over the artwork the chevron also sits on a soft dark halo, so a white
 	// arrow still reads on a white cover: a faint disc whose edge the shadow
 	// feathers out (LVGL draws a shadow only outside its object, so the disc is
 	// what fills the middle).
-	bool halo = chevron_in_player && chevron_over_cover;
+	bool halo = chevron_in_player && chevron_over_cover && !chevron_down;
+	if (chevron_down && chevron_in_player) {
+		lv_obj_set_style_bg_opa(back_btn_icon, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_shadow_width(back_btn_icon, 0, 0);
+		lv_obj_set_style_image_recolor(back_btn_icon, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor_opa(back_btn_icon, LV_OPA_COVER, 0);
+		return;
+	}
 	lv_obj_set_style_radius(back_btn_icon, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(back_btn_icon, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(back_btn_icon, halo ? CHEVRON_HALO_OPA : LV_OPA_TRANSP, 0);
@@ -745,6 +797,8 @@ void back_btn_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t color) {
 // touchscreen (which belongs to the emulator then) delivers to nobody.
 static bool chevron_forced_hidden;
 
+bool back_btn_is_forced_hidden(void) { return chevron_forced_hidden; }
+
 void back_btn_force_hidden(bool hidden) {
 	chevron_forced_hidden = hidden;
 	back_btn_sync_visibility();
@@ -773,7 +827,7 @@ void back_btn_sync_visibility(void) {
 		return;
 	}
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, back_btn_tucked());
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -789,15 +843,54 @@ void back_btn_sync_visibility(void) {
 // The button is also forced visible there: the sheet can be pulled in from the
 // main menu, where the chevron is normally hidden, and the player must always
 // offer the way back regardless of what page it slid over.
+void back_btn_player_tuck(bool tucked) {
+	chevron_tucked = tucked;
+	if (back_btn && chevron_in_player && !chevron_forced_hidden) {
+		lv_obj_set_hidden(back_btn, back_btn_tucked());
+	}
+}
+
+void back_btn_player_slide(int32_t dy, lv_opa_t opa) {
+	if (!back_btn) {
+		return;
+	}
+	lv_obj_set_style_translate_y(back_btn, dy, 0);
+	lv_obj_set_style_opa(back_btn, opa, 0);
+}
+
+// Back to plain: no slide, fully drawn.
+static void back_btn_unslide(void) {
+	if (back_btn) {
+		lv_obj_remove_local_style_prop(back_btn, LV_STYLE_TRANSLATE_Y, 0);
+		lv_obj_remove_local_style_prop(back_btn, LV_STYLE_OPA, 0);
+	}
+}
+
+void back_btn_player_chevron_down(bool on) {
+	chevron_down = on;
+	if (!on) {
+		chevron_tucked = false;
+		back_btn_unslide();
+	}
+	chevron_apply_color();
+	// On its own line while it is that chevron, and back on the header's after.
+	if (back_btn && chevron_in_player) {
+		place_back_btn(false);
+	}
+}
+
 void back_btn_player_mode(bool in_player) {
 	if (!back_btn) {
 		return;
 	}
 
+	if (!in_player) {
+		back_btn_unslide(); // the player's slide is not every page's
+	}
 	if (chevron_forced_hidden) {
 		lv_obj_set_hidden(back_btn, true);
 	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, back_btn_tucked());
 	} else if (page_has_no_chevron(lv_screen_active())) {
 		lv_obj_set_hidden(back_btn, true);
 	}

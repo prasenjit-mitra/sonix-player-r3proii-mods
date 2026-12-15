@@ -44,6 +44,13 @@ void switcher_set_back_guard_peek(lv_obj_t *screen, bool (*peek)(void));
 // True while the player sheet is open: parks the chevron higher, in the
 // artwork's corner, instead of on the (hidden) title row.
 void back_btn_player_mode(bool in_player);
+// The player's HiBy arrangement: the chevron points down, thin, with no halo.
+void back_btn_player_chevron_down(bool on);
+// The HiBy arrangement's head comes and goes with a tap on the sleeve, and the
+// chevron with it: tucked is gone (and not pressable) until shown again; slide
+// is how far up and how faded it is on the way.
+void back_btn_player_tuck(bool tucked);
+void back_btn_player_slide(int32_t dy, lv_opa_t opa);
 
 // True while the status bar stays up over the player as well: the chevron
 // there goes under the bar, as on every other page, and back_btn_centre_y()
@@ -80,6 +87,8 @@ void back_btn_sync_visibility(void);
 // does not belong to LVGL -- Gearboy while a game runs: the arrow would only be
 // drawn, since the screen belongs to the emulator at that moment.
 void back_btn_force_hidden(bool hidden);
+// Whether a page has hidden it that way: a game, say, has the whole screen.
+bool back_btn_is_forced_hidden(void);
 
 // Hides the chevron while `screen` is the page on screen, for a page that puts
 // up a full-screen dialog with its own close button: two ways out drawn side by

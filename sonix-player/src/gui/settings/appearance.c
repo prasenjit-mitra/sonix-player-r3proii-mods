@@ -29,6 +29,7 @@ static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
+static lv_obj_t *font_pill[2];		// the player's own / Roboto
 static lv_obj_t *eink_pill[EINK_MODE_COUNT]; // off / greyscale / colour (ours)
 // What the e-ink look sets aside while it is on, greyed out then since
 // changing it would change nothing on screen: the theme and the tint always,
@@ -197,6 +198,27 @@ static void text_size_cb(lv_event_t *e) {
 	config_set_int("ui", "text_size", size);
 	config_save();
 	refresh_text_size_pills();
+}
+
+static void refresh_font_pills(void) {
+	for (int i = 0; i < 2; i++) {
+		settingsrow_pill_active(font_pill[i], (i == 1) == fonts_roboto());
+	}
+}
+
+// Roboto, the R6 Pro II's font, or the player's own: applied at once, on
+// every page, as the text size is.
+static void font_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	bool roboto = (int)(intptr_t)lv_event_get_user_data(e) == 1;
+	if (!fonts_set_roboto(roboto)) {
+		return;
+	}
+	config_set_int("ui", "roboto_font", roboto ? 1 : 0);
+	config_save();
+	refresh_font_pills();
 }
 
 // Paints the pair: the active choice is the filled accent button, the other a
@@ -494,6 +516,14 @@ void appearance_init(gui_config_t *cfg) {
 	text_size_pill[FONTS_TEXT_LARGE] =
 		settingsrow_pill(text_size_pills, "appearance_text_large", FONTS_TEXT_LARGE, text_size_cb);
 
+	// Only on a firmware that carries Roboto.
+	if (fonts_roboto_available()) {
+		lv_obj_t *font_pills;
+		settingsrow_pills(container, "appearance_font", &font_pills);
+		font_pill[0] = settingsrow_pill(font_pills, "musicsettings_layout_standard", 0, font_cb);
+		font_pill[1] = settingsrow_pill(font_pills, "Roboto", 1, font_cb);
+	}
+
 	// A fifth card, and a plain switch: whether the status
 	// bar prints the charge as a number as well as drawing it.
 	settingsrow_toggle(container, "appearance_battery_percentage", &battery_percent_toggle, battery_percent_cb);
@@ -524,10 +554,12 @@ void appearance_init(gui_config_t *cfg) {
 	refresh_clock_buttons();
 	refresh_accent_buttons();
 	refresh_text_size_pills();
+	refresh_font_pills();
 	refresh_home_layout_pills();
 	theme_register_refresh(refresh_home_layout_pills);
 	theme_register_refresh(refresh_buttons);
 	theme_register_refresh(refresh_text_size_pills);
+	theme_register_refresh(refresh_font_pills);
 	theme_register_refresh(refresh_clock_buttons);
 	theme_register_refresh(refresh_accent_buttons);
 	refresh_eink_dependents();

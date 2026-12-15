@@ -11,30 +11,31 @@
 #include <errno.h>
 #include <unistd.h>
 
-#include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/fonts/fonts.h"
-#include "src/gui/shell/gui.h"
-#include "src/gui/shell/icons.h"
-#include "src/gui/settings/musicsettings.h"
-#include "src/gui/nowplaying/player.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/nowplaying/coverloader.h"
+#include "src/gui/nowplaying/miniplayer.h"
+#include "src/gui/nowplaying/player.h"
+#include "src/gui/nowplaying/ratingcard.h"
+#include "src/gui/nowplaying/trackmenu.h"
+#include "src/gui/settings/musicsettings.h"
+#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/gui.h"
+#include "src/gui/shell/icons.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/nowplaying/trackmenu.h"
-#include "src/gui/nowplaying/ratingcard.h"
-#include "src/system/core/config.h"
-#include "src/system/core/utils.h"
-#include "src/system/playback/device_state.h"
-#include "src/system/core/lang.h"
-#include "src/system/playback/playlist.h"
-#include "src/system/device/power.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
-#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
+#include "src/system/core/config.h"
+#include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
+#include "src/system/device/power.h"
+#include "src/system/playback/device_state.h"
+#include "src/system/playback/playlist.h"
 
 lv_obj_t *medialist_screen;
 lv_obj_t *medialist_tracks_screen;
@@ -248,6 +249,7 @@ typedef struct {
 	lv_obj_t *screen;
 	lv_obj_t *title_label;
 	lv_obj_t *title_sub; // under the heading on an album's page: "12 tracks · 48 min"
+	bool list_pushed;	 // the list moved down to make room for it (place_title_sub)
 	lv_obj_t *list;	 // the scrollable viewport
 	lv_obj_t *body;	 // fixed-height canvas the rows are placed on
 	lv_obj_t *empty; // "nothing here" message
@@ -2590,6 +2592,7 @@ static void index_build(panel_t *p, gui_config_t *cfg) {
 	lv_obj_set_style_radius(p->index_bar, INDEX_BAR_WIDTH / 2, 0);
 	lv_obj_set_scrollable(p->index_bar, false);
 	lv_obj_set_hidden(p->index_bar, true);
+	miniplayer_shorten_with(p->index_bar); // shorter while the mini player is up
 	lv_obj_set_flex_flow(p->index_bar, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(p->index_bar, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -3876,8 +3879,6 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_add_style(p->title_sub, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(p->title_sub, &font_ui_18, 0);
 	lv_obj_set_width(p->title_sub, lv_obj_get_style_width(p->title_label, LV_PART_MAIN));
-	lv_obj_set_height(p->title_sub, lv_font_get_line_height(&font_ui_18));
-	lv_obj_align_to(p->title_sub, p->title_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, -6);
 	lv_obj_set_clickable(p->title_sub, false);
 	lv_obj_set_hidden(p->title_sub, true);
 
@@ -4939,9 +4940,66 @@ static void album_extras_clear(panel_t *p) {
 // Builds them for the list now loaded: disc headings on a record of more than
 // one disc, and the head when the alternative album view is on. The head
 // first, because the headings are placed under it.
+// An album's heading is two lines: its name, and its length in small grey
+// type under it. The pair is centred on the back button's line, as the one-line
+// headings of every other page are, with a clear gap between the name's
+// letters and the length's, and another between the length and the first row;
+// the list starts lower when the two lines need more room than the heading row
+// has. Worked out from the faces in force each time the page is filled, so it
+// holds at both text sizes and in either font.
+#define TITLE_SUB_GAP 7	  // the name's descenders to the length's digits
+#define TITLE_SUB_ROOM 12 // the length's baseline to the first row
+// Where the ink of `text`'s line sits in a label of `font`: the top of its
+// capitals (or digits) and the bottom of its descenders, from the label's top.
+static void line_ink(const lv_font_t *font, uint32_t tall, uint32_t deep, int32_t *top, int32_t *bottom) {
+	int32_t base = lv_font_get_line_height(font) - font->base_line; // the baseline, from the top
+	lv_font_glyph_dsc_t g;
+	*top = base - (lv_font_get_glyph_dsc(font, &g, tall, 0) ? g.ofs_y + g.box_h : (int32_t)lv_font_get_line_height(font) * 2 / 3);
+	*bottom = base - (deep && lv_font_get_glyph_dsc(font, &g, deep, 0) ? g.ofs_y : 0);
+}
+
+static int32_t title_default_y(const panel_t *p) { return (int32_t)(p->cfg->top_bar_height + p->cfg->padding + 10); }
+
+static void place_title_sub(panel_t *p) {
+	if (!p->title_sub || !p->title_label) {
+		return;
+	}
+	const lv_font_t *title = lv_obj_get_style_text_font(p->title_label, LV_PART_MAIN);
+	const lv_font_t *sub = &font_ui_18;
+	int32_t t_top, t_bottom, s_top, s_bottom;
+	line_ink(title, 'H', 'g', &t_top, &t_bottom); // a name may have descenders
+	line_ink(sub, '1', 0, &s_top, &s_bottom);	   // "12 tracks · 48 min": down to its baseline
+	lv_obj_set_height(p->title_sub, lv_font_get_line_height(sub));
+
+	int32_t block = (t_bottom - t_top) + TITLE_SUB_GAP + (s_bottom - s_top);
+	int32_t middle = title_default_y(p) + (int32_t)lv_font_get_line_height(title) / 2; // where a one-line heading's middle is
+	int32_t ink_top = middle - block / 2;
+	int32_t title_y = ink_top - t_top;
+	int32_t sub_y = title_y + t_bottom + TITLE_SUB_GAP - s_top;
+	lv_obj_set_y(p->title_label, title_y);
+	lv_obj_set_pos(p->title_sub, lv_obj_get_x(p->title_label), sub_y);
+
+	int32_t need = sub_y + s_bottom + TITLE_SUB_ROOM;
+	int32_t top = settingsrow_content_top(p->cfg);
+	if (need > top) {
+		lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - need);
+		lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, need);
+		p->list_pushed = true;
+	}
+}
+
+static void list_place(panel_t *p, bool under_status_bar_only);
+
 static void album_extras_build(panel_t *p) {
 	if (p->title_sub) {
 		lv_obj_set_hidden(p->title_sub, true);
+	}
+	if (p->list_pushed) {
+		p->list_pushed = false;
+		list_place(p, false); // back under the heading row, for whatever list this is
+	}
+	if (p->title_label) {
+		lv_obj_set_y(p->title_label, title_default_y(p)); // a one-line heading's place
 	}
 	if (!panel_is_album(p)) {
 		return;
@@ -4955,6 +5013,7 @@ static void album_extras_build(panel_t *p) {
 		library_album_summary(&info, summary, sizeof(summary));
 		lv_label_set_text(p->title_sub, summary);
 		lv_obj_set_hidden(p->title_sub, summary[0] == '\0');
+		place_title_sub(p);
 	}
 	album_places_load(p);
 

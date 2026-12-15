@@ -62,7 +62,7 @@ CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CON
 # libwavpack-dev); on the target they are the ones this Makefile builds below.
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
 # has to be among the -I in both cases.
-HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg-config --cflags freetype2) \
+HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) -I$(FREETYPE_HOST_PREFIX)/include/freetype2 \
 			  $(shell pkg-config --cflags opusfile wavpack)
 # -include glibc_compat.h must enter EVERY translation unit of the target
 # build: it carries the .symver lines that keep five maths functions on the
@@ -150,7 +150,7 @@ TARGET_CXXFLAGS = $(TARGET_CFLAGS) $(GB_CFLAGS)
 # Target only. On the host they ask for a static libstdc++ that most
 # distributions do not ship, and the link fails with "cannot find -lstdc++".
 GB_LDFLAGS = -static-libstdc++ -static-libgcc
-HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs freetype2) \
+HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(FREETYPE_HOST_PREFIX)/lib/libfreetype.a \
 			   $(shell pkg-config --libs opusfile wavpack)
 #
 # --gc-sections: the other half of -ffunction-sections (see TARGET_CFLAGS).
@@ -166,6 +166,12 @@ FREETYPE_URL = https://download.savannah.gnu.org/releases/freetype/$(FREETYPE_TA
 FREETYPE_URL_MIRROR = https://downloads.sourceforge.net/project/freetype/freetype2/$(FREETYPE_VER)/$(FREETYPE_TARBALL)
 FREETYPE_SRC = $(CURDIR)/freetype-$(FREETYPE_VER)
 FREETYPE_PREFIX = $(CURDIR)/freetype-target
+# The simulator gets the very same FreeType, built the same way, and not the
+# system's: another version, or one built with HarfBuzz, places the glyphs a
+# pixel apart here and there, and a line that fits in the simulator was cut
+# short on the player.
+FREETYPE_HOST_SRC = $(CURDIR)/freetype-host-src
+FREETYPE_HOST_PREFIX = $(CURDIR)/freetype-host
 
 # The audio libraries carried inside the binary, static like FreeType. The
 # firmware's /usr/lib holds a libopus.so, but it is the raw codec with no Ogg
@@ -235,7 +241,8 @@ all: host compile_commands.json
 
 host: $(HOST_BIN) compile_commands.json
 
-$(HOST_BIN): $(HOST_OBJS)
+$(HOST_OBJS): $(FREETYPE_HOST_PREFIX)/lib/libfreetype.a
+$(HOST_BIN): $(HOST_OBJS) $(FREETYPE_HOST_PREFIX)/lib/libfreetype.a
 	$(HOST_LD) -o $@ $(HOST_OBJS) $(HOST_LDFLAGS)
 	@echo "Host build complete: Run './$(HOST_BIN)' to start the simulator."
 
@@ -402,7 +409,8 @@ clean:
 # The bundled libraries and their extracted sources. The downloaded tarballs stay.
 .PHONY: libs-clean
 libs-clean:
-	rm -rf $(FREETYPE_PREFIX) $(AUDIO_PREFIX) $(FREETYPE_SRC) $(OGG_SRC) $(OPUS_SRC) $(OPUSFILE_SRC) $(WAVPACK_SRC)
+	rm -rf $(FREETYPE_PREFIX) $(AUDIO_PREFIX) $(FREETYPE_SRC) $(OGG_SRC) $(OPUS_SRC) $(OPUSFILE_SRC) $(WAVPACK_SRC) \
+		$(FREETYPE_HOST_PREFIX) $(FREETYPE_HOST_SRC)
 
 # Make sure the cross compiler is built before trying to make any of the target
 # objects with it.
@@ -439,6 +447,24 @@ $(FREETYPE_PREFIX)/lib/libfreetype.a: $(CROSS_CC)
 		RANLIB=$(ROCKBOX_TOOLCHAIN_DIR)/bin/mipsel-rockbox-linux-gnu-ranlib
 	PATH="$(ROCKBOX_TOOLCHAIN_DIR)/bin:$$PATH" $(MAKE) -C $(FREETYPE_SRC)
 	PATH="$(ROCKBOX_TOOLCHAIN_DIR)/bin:$$PATH" $(MAKE) -C $(FREETYPE_SRC) install
+
+# The same FreeType for the simulator, with the same options (see
+# FREETYPE_HOST_PREFIX).
+$(FREETYPE_HOST_PREFIX)/lib/libfreetype.a:
+	@echo "Building static FreeType $(FREETYPE_VER) for the simulator..."
+	@if [ ! -f $(FREETYPE_TARBALL) ]; then \
+		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL) || \
+		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL_MIRROR); \
+	fi
+	rm -rf $(FREETYPE_HOST_SRC) && mkdir -p $(FREETYPE_HOST_SRC) && tar xf $(FREETYPE_TARBALL) -C $(FREETYPE_HOST_SRC) --strip-components=1
+	cd $(FREETYPE_HOST_SRC) && ./configure \
+		--prefix=$(FREETYPE_HOST_PREFIX) \
+		--disable-shared --enable-static \
+		--with-zlib=no --with-bzip2=no --with-png=no \
+		--with-harfbuzz=no --with-brotli=no \
+		CFLAGS="-O2"
+	$(MAKE) -C $(FREETYPE_HOST_SRC)
+	$(MAKE) -C $(FREETYPE_HOST_SRC) install
 
 # ---------------------------------------------------------------------------
 # Downloaded, configured with the toolchain on PATH (configure looks for ar and

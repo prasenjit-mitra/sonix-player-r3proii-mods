@@ -136,8 +136,10 @@ static void order_load(void) {
 	hidden_n = 0;
 	in_use_n = parse_list(config_get("music", "tiles", ""), in_use);
 	hidden_n = parse_list(config_get("music", "tiles_hidden", ""), hidden);
-	// Whatever neither list names is in use, at the end, in the usual order.
-	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
+	// Whatever neither list names is in use, at the end, in the usual order:
+	// Cover Flow first, then the rest as they are numbered.
+	for (int k = 0; k < MUSIC_TILE_COUNT; k++) {
+		int i = k == 0 ? MUSIC_TILE_COVERFLOW : k <= MUSIC_TILE_COVERFLOW ? k - 1 : k;
 		if (!listed(in_use, in_use_n, (music_tile_t)i) && !listed(hidden, hidden_n, (music_tile_t)i)) {
 			in_use[in_use_n++] = (music_tile_t)i;
 		}

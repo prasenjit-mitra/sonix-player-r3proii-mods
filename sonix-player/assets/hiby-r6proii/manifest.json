@@ -1,0 +1,294 @@
+{
+  "comment": "HiBy's own bitmaps for the now-playing screen, from the R6 Pro II firmware (v1.60), and the sizes they are drawn at on a 480 pixel wide screen. Each size is the bitmap's own pixels times the scale that fits the reference photograph. \"white\": drawn in white only, to be recoloured. The sb_ icons are the R6 Pro II status bar's (SystemUI, and Android 12's framework for Wi-Fi and the battery), drawn from their vector paths; sb_volume is HiBy's own speaker bitmap. \"soft\": false skips the softening the larger marks get.",
+  "icons": [
+    {
+      "icon": "chevron_down",
+      "file": "icons/ic_back_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "more",
+      "file": "icons/ic_more_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "playbar_style",
+      "file": "icons/btn_playbar_skin_nor.png",
+      "size": [
+        23,
+        23
+      ],
+      "white": true
+    },
+    {
+      "icon": "heart",
+      "file": "icons/fav_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "heart_solid",
+      "file": "icons/fav_sel.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": false
+    },
+    {
+      "icon": "playmode_order",
+      "file": "icons/ic_playmode_order_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "playmode_loop_all",
+      "file": "icons/ic_playmode_loop_all_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "playmode_loop_single",
+      "file": "icons/ic_playmode_loop_single_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "playmode_random",
+      "file": "icons/ic_playmode_random_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "queue",
+      "file": "icons/ic_songlist_nor.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    },
+    {
+      "icon": "badge_dsd",
+      "file": "icons/btn_dsd.png",
+      "size": [
+        46,
+        21
+      ],
+      "white": true
+    },
+    {
+      "icon": "badge_hibylink",
+      "file": "icons/btn_hibylink.png",
+      "size": [
+        74,
+        21
+      ],
+      "white": true
+    },
+    {
+      "icon": "badge_usb",
+      "file": "icons/btn_usb.png",
+      "size": [
+        46,
+        21
+      ],
+      "white": true
+    },
+    {
+      "icon": "badge_uat",
+      "file": "icons/btn_uat.png",
+      "size": [
+        46,
+        21
+      ],
+      "white": true
+    },
+    {
+      "icon": "badge_hwa",
+      "file": "icons/btn_lhdc.png",
+      "size": [
+        46,
+        21
+      ],
+      "white": true
+    },
+    {
+      "icon": "usb_settings",
+      "file": "icons/btn_nav_settings_nor.png",
+      "size": [
+        27,
+        27
+      ],
+      "white": true
+    },
+    {
+      "icon": "prev",
+      "file": "icons/btn_previous_nor2.png",
+      "size": [
+        42,
+        42
+      ],
+      "white": true
+    },
+    {
+      "icon": "next",
+      "file": "icons/btn_next_nor2.png",
+      "size": [
+        42,
+        42
+      ],
+      "white": true
+    },
+    {
+      "icon": "play",
+      "file": "icons/btn_play_nor2.png",
+      "size": [
+        42,
+        42
+      ],
+      "white": true
+    },
+    {
+      "icon": "pause",
+      "file": "icons/btn_pause_nor2.png",
+      "size": [
+        42,
+        42
+      ],
+      "white": true
+    },
+    {
+      "icon": "sb_wifi_0",
+      "file": "icons/sb_wifi_0.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_wifi_1",
+      "file": "icons/sb_wifi_1.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_wifi_2",
+      "file": "icons/sb_wifi_2.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_wifi_3",
+      "file": "icons/sb_wifi_3.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_wifi_4",
+      "file": "icons/sb_wifi_4.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_bluetooth",
+      "file": "icons/sb_bluetooth.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_headset",
+      "file": "icons/sb_headset.png",
+      "size": [
+        24,
+        24
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_battery_frame",
+      "file": "icons/sb_battery_frame.png",
+      "size": [
+        12,
+        20
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_battery_bolt",
+      "file": "icons/sb_battery_bolt.png",
+      "size": [
+        12,
+        20
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "sb_volume",
+      "file": "icons/sb_volume.png",
+      "size": [
+        24,
+        21
+      ],
+      "white": true,
+      "soft": false
+    },
+    {
+      "icon": "lyrics_search",
+      "file": "icons/lyrics_search.png",
+      "size": [
+        31,
+        31
+      ],
+      "white": true
+    }
+  ]
+}

@@ -58,9 +58,18 @@ void topbar_page_shown(lv_obj_t *screen);
 // then the page's tint, if it has one, is back.
 void topbar_tint_hold(bool held);
 
+// The bar in `bg` with its glyphs in `ink` while a sheet of a colour of its
+// own is up over whatever page is shown (Cover Flow, dark in either theme).
+// Wins over the page's tint; the control centre still takes it back.
+void topbar_tint_overlay(bool on, lv_color_t bg, lv_color_t ink);
+
 // Shows or hides the status bar. Pages that want the full screen height (the
 // player, with its artwork flush to the top) hide it on entry.
 void topbar_set_hidden(bool hidden);
+// Slides the bar up by -dy and fades it to opa, for a page that brings it in
+// and out with its own head (the player's HiBy arrangement); (0, LV_OPA_COVER)
+// puts it back as it was.
+void topbar_set_slide(int32_t dy, lv_opa_t opa);
 
 // The bar laid over the player's artwork, its text and glyphs in white. With
 // `blur` it blurs and darkens whatever is drawn under it, live, so it follows

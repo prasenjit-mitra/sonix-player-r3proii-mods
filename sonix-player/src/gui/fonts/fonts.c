@@ -44,6 +44,44 @@
 static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 
+// Roboto, which the player's HiBy arrangement is set in, as HiBy's own player
+// is. Optional: it ships in FONT_DIR like the others, and on the host it is
+// also looked for in the folder the HiBy assets were taken out to, which is
+// not part of the repository.
+static const char *const FONT_HIBY_FILES[] = {FONT_DIR "/roboto-regular.ttf",
+#ifdef HOST_BUILD
+											  "assets/hiby-r6proii/fonts/Roboto-Regular.ttf",
+#endif
+											  NULL};
+// Its medium weight, for the format's figures: HiBy's read heavier and softer
+// than the regular at that size. Optional too; the regular stands in.
+static const char *const FONT_HIBY_MEDIUM_FILES[] = {FONT_DIR "/roboto-medium.ttf",
+#ifdef HOST_BUILD
+													 "assets/hiby-r6proii/fonts/Roboto-Medium.ttf",
+#endif
+													 NULL};
+// And its semibold, for the title under the sleeve, set as Apple Music sets it.
+static const char *const FONT_HIBY_SEMIBOLD_FILES[] = {FONT_DIR "/roboto-semibold.ttf",
+#ifdef HOST_BUILD
+													   "assets/hiby-r6proii/fonts/Roboto-SemiBold.ttf",
+#endif
+													   NULL};
+
+// And the status bar's: narrow (width 75) and semibold, as the R6 Pro II's
+// status bar reads in HiBy's photograph.
+static const char *const FONT_HIBY_STATUSBAR_FILES[] = {FONT_DIR "/roboto-statusbar.ttf",
+#ifdef HOST_BUILD
+														"assets/hiby-r6proii/fonts/Roboto-StatusBar.ttf",
+#endif
+														NULL};
+
+// And its bold, for the bold sizes when Roboto is everywhere ([ui] roboto_font).
+static const char *const FONT_HIBY_BOLD_FILES[] = {FONT_DIR "/roboto-bold.ttf",
+#ifdef HOST_BUILD
+												   "assets/hiby-r6proii/fonts/Roboto-Bold.ttf",
+#endif
+												   NULL};
+
 // The scripts MiSans has no letters for, one face each, chained behind the
 // main face so they only answer for what it lacks. The bold file is optional:
 // the regular one stands in at the bold sizes when it is not there.
@@ -99,6 +137,13 @@ static const char *first_present(const char *const *candidates) {
 	return NULL;
 }
 
+lv_font_t font_hiby_12;
+lv_font_t font_hiby_14;
+lv_font_t font_hiby_18;
+lv_font_t font_hiby_17_medium;
+lv_font_t font_hiby_16_medium;
+lv_font_t font_hiby_22_semibold;
+lv_font_t font_hiby_24_status;
 lv_font_t font_ui_14;
 lv_font_t font_ui_16;
 lv_font_t font_ui_18;
@@ -120,15 +165,14 @@ typedef struct {
 	lv_font_t *font;
 	int size;
 	bool bold;
+	bool hiby;			 // Roboto when the firmware has it, the main face otherwise
+	uint8_t hiby_weight; // ... regular (0), medium (1), semibold (2), status bar (3) or bold (4), when there
 } ui_font_t;
 
+// Every page steps through the even sizes. The player's HiBy arrangement has
+// sizes of its own at the end, each taken from HiBy's own screen.
 static const ui_font_t ui_fonts[] = {
-	{&font_ui_14, 14, false}, {&font_ui_16, 16, false}, {&font_ui_18, 18, false},
-	{&font_ui_20, 20, false}, {&font_ui_22, 22, false}, {&font_ui_24, 24, false},
-	{&font_ui_26, 26, false}, {&font_ui_28, 28, false}, {&font_ui_32, 32, false},
-	{&font_ui_72, 72, false}, {&font_ui_20_bold, 20, true}, {&font_ui_22_bold, 22, true}, {&font_ui_24_bold, 24, true}, {&font_ui_36_bold, 36, true},
-	{&font_ui_30_bold, 30, true},
-	{&font_ui_64_bold, 64, true},
+	{&font_ui_14, 14, false}, {&font_ui_16, 16, false}, {&font_ui_18, 18, false}, {&font_ui_20, 20, false}, {&font_ui_22, 22, false}, {&font_ui_24, 24, false}, {&font_ui_26, 26, false}, {&font_ui_28, 28, false}, {&font_ui_32, 32, false}, {&font_ui_72, 72, false}, {&font_ui_20_bold, 20, true}, {&font_ui_22_bold, 22, true}, {&font_ui_24_bold, 24, true}, {&font_ui_36_bold, 36, true}, {&font_ui_30_bold, 30, true}, {&font_ui_64_bold, 64, true}, {&font_hiby_12, 12, false, true}, {&font_hiby_14, 14, false, true}, {&font_hiby_18, 18, false, true}, {&font_hiby_17_medium, 17, false, true, 1}, {&font_hiby_16_medium, 16, false, true, 1}, {&font_hiby_22_semibold, 22, false, true, 2}, {&font_hiby_24_status, 24, false, true, 3},
 };
 
 #define UI_FONT_COUNT (sizeof(ui_fonts) / sizeof(ui_fonts[0]))
@@ -147,7 +191,7 @@ typedef struct {
 } text_step_t;
 
 static const text_step_t LARGE_STEPS[] = {
-	{14, 17}, {16, 19}, {18, 21}, {20, 23}, {22, 25}, {24, 26},
+	{12, 15}, {14, 17}, {15, 18}, {16, 19}, {18, 21}, {20, 23}, {22, 25}, {24, 26},
 };
 
 static bool large_text;
@@ -170,11 +214,19 @@ bool fonts_large_text(void) { return large_text; }
 // needed and then kept: switching back and forth copies one set into the
 // objects above and opens nothing. A size the large set does not change is
 // the normal set's font, not a second copy of it.
-static lv_font_t sets[2][UI_FONT_COUNT];
-static bool set_built[2];
+static lv_font_t sets[2][2][UI_FONT_COUNT]; // [Roboto][large]
+static bool set_built[2][2];
 
 static const char *regular_file;
 static const char *bold_file;
+static const char *hiby_file;
+static const char *hiby_medium_file;
+static const char *hiby_semibold_file;
+static const char *hiby_statusbar_file;
+static const char *hiby_bold_file;
+// Every size in Roboto, as the R6 Pro II's whole interface is set
+// ([ui] roboto_font), with the main face behind it for what Roboto lacks.
+static bool roboto_everywhere;
 
 static lv_font_t *open_face(const char *path, int size) {
 	if (access(path, R_OK) != 0) {
@@ -245,8 +297,21 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 	// file when the firmware has one; the regular stands in otherwise,
 	// which reads fine at heading sizes even if it is not actually heavier.
 	lv_font_t *head = NULL;
-	if (ui->bold && bold_file) {
+	ui_font_t widened;
+	if (roboto_everywhere && hiby_file && !ui->hiby) {
+		widened = *ui;
+		widened.hiby = true;
+		widened.hiby_weight = ui->bold ? 4 : 0;
+		ui = &widened;
+	}
+	if (ui->bold && bold_file && !ui->hiby) {
 		head = open_face(bold_file, size);
+	}
+	// The weight asked for when the firmware has it, the regular otherwise.
+	const char *const weights[] = {hiby_file, hiby_medium_file, hiby_semibold_file, hiby_statusbar_file, hiby_bold_file};
+	const char *roboto = ui->hiby_weight < 5 && weights[ui->hiby_weight] ? weights[ui->hiby_weight] : hiby_file;
+	if (!head && ui->hiby && roboto) {
+		head = open_face(roboto, size);
 	}
 	if (!head) {
 		head = open_face(regular_file, size);
@@ -258,6 +323,8 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 
 	freetype_glyph_dsc = head->get_glyph_dsc;
 	lv_font_t *tail = head;
+	// Roboto at the head: it has no letters but Latin, Greek and Cyrillic.
+	const bool own_head = ui->hiby && roboto;
 
 	lv_font_t *rodin = NULL;
 	if (ui->bold && japanese.bold) {
@@ -304,6 +371,15 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 		}
 		if (again) {
 			tail->fallback = again;
+			tail = again;
+		}
+	}
+	// The main face once more behind Roboto, answering everything it has no
+	// letter for: Chinese above all, which none of the faces before it carry.
+	if (own_head) {
+		lv_font_t *main = open_face(regular_file, size);
+		if (main) {
+			tail->fallback = main;
 		}
 	}
 	return head;
@@ -311,30 +387,42 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 
 // Fills sets[large]. The heap fonts FreeType creates are kept on purpose:
 // their dsc is what the copies draw through.
-static bool build_set(bool large) {
-	if (set_built[large]) {
+static bool build_set(bool roboto, bool large) {
+	if (set_built[roboto][large]) {
 		return true;
 	}
+	bool was = roboto_everywhere;
+	roboto_everywhere = roboto; // what open_chain() reads
+	bool ok = true;
 	for (size_t i = 0; i < UI_FONT_COUNT; i++) {
 		const ui_font_t *ui = &ui_fonts[i];
 		int size = drawn_size(ui->size, large);
-		if (size == ui->size && set_built[!large] && drawn_size(ui->size, !large) == size) {
-			sets[large][i] = sets[!large][i];
+		if (size == ui->size && set_built[roboto][!large] && drawn_size(ui->size, !large) == size) {
+			sets[roboto][large][i] = sets[roboto][!large][i];
 			continue;
 		}
 		lv_font_t *head = open_chain(ui, size);
 		if (!head) {
-			return false;
+			ok = false;
+			break;
 		}
-		sets[large][i] = *head;
+		sets[roboto][large][i] = *head;
 	}
-	set_built[large] = true;
-	return true;
+	roboto_everywhere = was;
+	set_built[roboto][large] = ok;
+	return ok;
 }
 
 bool fonts_init(void) {
 	regular_file = first_present(FONT_DEFAULT_FILES);
 	bold_file = first_present(FONT_BOLD_FILES);
+	hiby_file = first_present(FONT_HIBY_FILES);
+	hiby_medium_file = first_present(FONT_HIBY_MEDIUM_FILES);
+	hiby_semibold_file = first_present(FONT_HIBY_SEMIBOLD_FILES);
+	hiby_statusbar_file = first_present(FONT_HIBY_STATUSBAR_FILES);
+	hiby_bold_file = first_present(FONT_HIBY_BOLD_FILES);
+	// Roboto only where its files are: a firmware without them keeps its own.
+	roboto_everywhere = hiby_file && config_get_int("ui", "roboto_font", 0) != 0;
 	for (size_t i = 0; i < SCRIPT_COUNT; i++) {
 		scripts[i].regular = first_present(scripts[i].regular_files);
 		scripts[i].bold = first_present(scripts[i].bold_files);
@@ -349,12 +437,12 @@ bool fonts_init(void) {
 	}
 
 	large_text = config_get_int("ui", "text_size", FONTS_TEXT_NORMAL) == FONTS_TEXT_LARGE;
-	if (!build_set(large_text)) {
+	if (!build_set(roboto_everywhere, large_text)) {
 		return false;
 	}
 	// Fill the static objects the interface points at.
 	for (size_t i = 0; i < UI_FONT_COUNT; i++) {
-		*ui_fonts[i].font = sets[large_text][i];
+		*ui_fonts[i].font = sets[roboto_everywhere][large_text][i];
 	}
 
 	// Records the actual file names, so the log shows which container this
@@ -451,20 +539,20 @@ static void rescale_labels(lv_obj_t *obj, const int32_t *old_line) {
 	}
 }
 
-bool fonts_set_large_text(bool large) {
-	if (large == large_text) {
-		return true;
-	}
-	if (!build_set(large)) {
+// Puts the set for `roboto` and `large` in the objects every label draws
+// through, and has every page measured again.
+static bool fonts_switch(bool roboto, bool large) {
+	if (!build_set(roboto, large)) {
 		return false;
 	}
 
 	int32_t old_line[UI_FONT_COUNT];
 	for (size_t i = 0; i < UI_FONT_COUNT; i++) {
 		old_line[i] = lv_font_get_line_height(ui_fonts[i].font);
-		*ui_fonts[i].font = sets[large][i];
+		*ui_fonts[i].font = sets[roboto][large][i];
 	}
 	large_text = large;
+	roboto_everywhere = roboto;
 
 	// Every screen the display holds, the top and system layers included:
 	// LVGL keeps those in the same list.
@@ -477,8 +565,21 @@ bool fonts_set_large_text(bool large) {
 	for (int i = 0; i < change_callback_count; i++) {
 		change_callbacks[i]();
 	}
-	fprintf(stderr, "fonts: %s text\n", large ? "large" : "normal");
+	fprintf(stderr, "fonts: %s text%s\n", large ? "large" : "normal", roboto ? ", Roboto" : "");
 	return true;
+}
+
+bool fonts_set_large_text(bool large) { return large == large_text || fonts_switch(roboto_everywhere, large); }
+
+bool fonts_roboto(void) { return roboto_everywhere; }
+
+bool fonts_roboto_available(void) { return hiby_file != NULL; }
+
+bool fonts_set_roboto(bool on) {
+	if (on && !hiby_file) {
+		return false;
+	}
+	return on == roboto_everywhere || fonts_switch(on, large_text);
 }
 
 void fonts_set_language(const char *name) {

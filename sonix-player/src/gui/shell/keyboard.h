@@ -29,9 +29,23 @@ lv_obj_t *keyboard_obj(keyboard_t *kb);
 
 void keyboard_set_visible(keyboard_t *kb, bool visible);
 bool keyboard_is_visible(keyboard_t *kb);
+// Whether any keyboard is up on `screen`: something else wanting the foot of
+// the screen (the mini player) gives way to it.
+bool keyboard_visible_on(lv_obj_t *screen);
 
 // Points the keys at another textarea.
 void keyboard_set_field(keyboard_t *kb, lv_obj_t *field);
+
+// What a field holds, so that the keyboard comes up ready for it, as a phone's
+// does. Both kinds other than text are typed as they are (Latin, no romaji),
+// like a password, and put the marks they need on the bottom row.
+typedef enum {
+	KEYBOARD_KIND_TEXT = 0, // anything: names, words, a search
+	KEYBOARD_KIND_ADDRESS,	// a server: a domain name or an IP address, a port, a path
+	KEYBOARD_KIND_LOGIN,	// a user name or an e-mail address
+} keyboard_kind_t;
+// Says what `field` holds. Fields never told are text.
+void keyboard_set_field_kind(lv_obj_t *field, keyboard_kind_t kind);
 
 // Back to lower case letters, no shift -- what a freshly opened page wants.
 void keyboard_reset(keyboard_t *kb);

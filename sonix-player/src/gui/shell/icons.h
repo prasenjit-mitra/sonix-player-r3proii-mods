@@ -39,6 +39,47 @@ extern const lv_image_dsc_t icon_library_checking;
 extern const lv_image_dsc_t icon_library_checked;
 extern const lv_image_dsc_t icon_skip_back;
 extern const lv_image_dsc_t icon_skip_forward;
+// The player's HiBy layout. With HiBy's own bitmaps installed they are the
+// icon_hiby_* of hiby_assets.h (written by tools/hiby_assets.py from
+// assets/hiby-r6proii, which is not part of this repository); without them the
+// drawn stand-ins below answer to the same names.
+#if __has_include("hiby_assets.h")
+#include "hiby_assets.h"
+#endif
+extern const lv_image_dsc_t icon_hiby_drawn_prev;
+extern const lv_image_dsc_t icon_hiby_drawn_next;
+extern const lv_image_dsc_t icon_hiby_drawn_play;
+extern const lv_image_dsc_t icon_hiby_drawn_pause;
+extern const lv_image_dsc_t icon_hiby_stop;
+extern const lv_image_dsc_t icon_hiby_drawn_chevron_down;
+extern const lv_image_dsc_t icon_hiby_drawn_more;
+extern const lv_image_dsc_t icon_hiby_drawn_queue;
+extern const lv_image_dsc_t icon_hiby_loop;
+extern const lv_image_dsc_t icon_hiby_drawn_heart;
+extern const lv_image_dsc_t icon_hiby_drawn_heart_solid;
+extern const lv_image_dsc_t icon_hiby_repeat_off;
+extern const lv_image_dsc_t icon_hiby_repeat_all;
+extern const lv_image_dsc_t icon_hiby_repeat_one;
+extern const lv_image_dsc_t icon_hiby_shuffle;
+extern const lv_image_dsc_t icon_hiby_shuffle_repeat;
+extern const lv_image_dsc_t icon_hiby_hr;
+#ifndef HIBY_ASSETS_H
+#define icon_hiby_prev icon_hiby_drawn_prev
+#define icon_hiby_next icon_hiby_drawn_next
+#define icon_hiby_play icon_hiby_drawn_play
+#define icon_hiby_pause icon_hiby_drawn_pause
+#define icon_hiby_chevron_down icon_hiby_drawn_chevron_down
+#define icon_hiby_more icon_hiby_drawn_more
+#define icon_hiby_lyrics_search icon_lyrics_search
+#define icon_hiby_queue icon_hiby_drawn_queue
+#define icon_hiby_heart icon_hiby_drawn_heart
+#define icon_hiby_heart_solid icon_hiby_drawn_heart_solid
+#define icon_hiby_playbar_style icon_hiby_repeat_all
+#define icon_hiby_playmode_order icon_hiby_repeat_off
+#define icon_hiby_playmode_loop_all icon_hiby_repeat_all
+#define icon_hiby_playmode_loop_single icon_hiby_repeat_one
+#define icon_hiby_playmode_random icon_hiby_shuffle
+#endif
 extern const lv_image_dsc_t icon_play_large;
 extern const lv_image_dsc_t icon_pause_large;
 extern const lv_image_dsc_t icon_skip_back_large;

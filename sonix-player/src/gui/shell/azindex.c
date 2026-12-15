@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/miniplayer.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -325,6 +326,9 @@ azindex_t *azindex_create(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t *list, i
 	lv_obj_set_hidden(ix->bar, true);
 	lv_obj_set_flex_flow(ix->bar, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(ix->bar, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	// Shorter while the mini player is up over the foot of the page, so that
+	// every letter stays clear of it (miniplayer.h).
+	miniplayer_shorten_with(ix->bar);
 
 	// The strip takes its own presses -- it must not scroll the list underneath
 	// -- but it is still part of the page, so the swipe back and the pull that

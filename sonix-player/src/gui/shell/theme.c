@@ -18,6 +18,12 @@ lv_style_t theme_style_switch;		   // switch track, off state
 lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
+lv_style_t theme_style_dark_screen;
+lv_style_t theme_style_dark_card;
+lv_style_t theme_style_dark_card_pressed;
+lv_style_t theme_style_dark_text;
+lv_style_t theme_style_dark_text_dim;
+lv_style_t theme_style_dark_icon;
 
 // GNOME Adwaita (libadwaita) colours, dark variant: window #242424, cards
 // #303030 (white at 8%% over the window), accent blue #3584e4. Secondary text
@@ -214,6 +220,15 @@ static void apply_palette(void) {
 
 	lv_style_set_bg_color(&theme_style_accent_bg, active->accent);
 	lv_style_set_bg_color(&theme_style_slider_track, active->text_secondary);
+
+	const theme_palette_t *dark = theme_dark();
+	lv_style_set_bg_color(&theme_style_dark_screen, dark->screen_bg);
+	lv_style_set_bg_color(&theme_style_dark_card, dark->surface);
+	lv_style_set_text_color(&theme_style_dark_card, dark->text_primary);
+	lv_style_set_bg_color(&theme_style_dark_card_pressed, dark->surface_pressed);
+	lv_style_set_text_color(&theme_style_dark_text, dark->text_primary);
+	lv_style_set_text_color(&theme_style_dark_text_dim, dark->text_secondary);
+	lv_style_set_image_recolor(&theme_style_dark_icon, dark->text_primary);
 }
 
 void theme_init(void) {
@@ -249,6 +264,19 @@ void theme_init(void) {
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
+
+	lv_style_init(&theme_style_dark_screen);
+	lv_style_set_bg_opa(&theme_style_dark_screen, LV_OPA_COVER);
+	lv_style_init(&theme_style_dark_card);
+	lv_style_set_bg_opa(&theme_style_dark_card, LV_OPA_COVER);
+	lv_style_init(&theme_style_dark_card_pressed);
+	lv_style_set_bg_opa(&theme_style_dark_card_pressed, LV_OPA_COVER);
+	lv_style_set_transform_width(&theme_style_dark_card_pressed, 0);
+	lv_style_set_transform_height(&theme_style_dark_card_pressed, 0);
+	lv_style_init(&theme_style_dark_text);
+	lv_style_init(&theme_style_dark_text_dim);
+	lv_style_init(&theme_style_dark_icon);
+	lv_style_set_image_recolor_opa(&theme_style_dark_icon, LV_OPA_COVER);
 
 	// Whatever was chosen last time. Dark is the default for a first boot.
 	dark_selected = config_get_bool("ui", "dark_theme", true);
@@ -311,6 +339,8 @@ void theme_register_refresh(theme_refresh_cb_t cb) {
 const theme_palette_t *theme(void) { return active; }
 
 bool theme_is_dark(void) { return active->dark; }
+
+const theme_palette_t *theme_dark(void) { return active->dark || eink_mode != EINK_OFF ? active : &palette_dark; }
 
 void theme_set_dark(bool dark) {
 	if (dark_selected == dark) {

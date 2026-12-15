@@ -193,6 +193,10 @@ void cover_set_backdrop_light(bool light);
 // has to face the same way the sleeve does. Takes effect the next time a
 // backdrop is built; the screensaver's bottom band is never flipped either way.
 void cover_set_backdrop_upright(bool upright);
+// How soft and how dark the next backdrops are: the box blur's radius (in the
+// half-size image's pixels) and the brightness kept, in percent. 0 for either
+// is the player's usual.
+void cover_set_backdrop_look(int blur_radius, int brightness_pct);
 
 // ---------------------------------------------------------------------------
 // Browser thumbnails

@@ -37,6 +37,16 @@
 // These are real objects, not pointers, so `&font_ui_24` is a valid
 // lv_font_t * at every call site.
 
+// The player's HiBy arrangement, set in Roboto: the face HiBy's own player is
+// set in, at the sizes its screen shows, scaled to this one. The main face
+// stands in when the firmware has no Roboto.
+extern lv_font_t font_hiby_12;			// the artist
+extern lv_font_t font_hiby_14;			// the clocks
+extern lv_font_t font_hiby_18;			// the title
+extern lv_font_t font_hiby_17_medium;	// the format's figures, a little heavier
+extern lv_font_t font_hiby_16_medium;	// the drawn badges (DSP, a codec), in the same face
+extern lv_font_t font_hiby_22_semibold; // the title under the sleeve
+extern lv_font_t font_hiby_24_status;	// the status bar's text, as the R6 Pro II's
 extern lv_font_t font_ui_14;
 extern lv_font_t font_ui_16;
 extern lv_font_t font_ui_18;
@@ -78,6 +88,13 @@ bool fonts_large_text(void);
 // again. Does not touch the config. False, changing nothing, when the faces
 // cannot be opened at the new sizes.
 bool fonts_set_large_text(bool large);
+
+// The whole interface in Roboto, the R6 Pro II's system font, in place of the
+// player's own (CJK and the other scripts still come from theirs). Only on a
+// firmware that carries Roboto; applied at once, like the text size.
+bool fonts_roboto(void);
+bool fonts_roboto_available(void);
+bool fonts_set_roboto(bool on);
 
 // Called after every such switch, for a page that worked something out from a
 // font when it was built and has to work it out again.

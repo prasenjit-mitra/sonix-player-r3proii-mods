@@ -1,0 +1,15 @@
+HiBy's own files, used by the player's HiBy Enhanced layout and the status bar in
+this fork only (not for upstream Sonix).
+
+icons/ : HiByMusic's own bitmaps for the now-playing screen, as shipped in the
+         HiBy R6 Pro II firmware v1.60 (HiBy_R6PROII_1.60_20250219-1827), the
+         bundled "black" skin: /vendor/app/HiByMusic/HiByMusic.apk
+         assets/skins/black.apk res/drawable-xxhdpi, and for the play-bar style
+         switch the app's res/drawable-xhdpi/btn_playbar_skin_nor.png.
+         The badges of the row over the cover's foot (USB, UAT, HWA, HiBy Link)
+         and the Hi-Res Audio logo are the app's own res/drawable-xxhdpi, the
+         same files the skin carries.
+fonts/ : /system/fonts/Roboto-Regular.ttf of the same firmware (Roboto is
+         published under the Apache License 2.0).
+tools/hiby_assets.py reads manifest.json and writes
+src/gui/shell/hiby_assets.c and .h.

@@ -1217,6 +1217,17 @@ static lv_display_t *init_host_display(void) {
 	// Non-resizeable, which also makes tiling window managers float it.
 	lv_sdl_window_set_resizeable(disp, false);
 
+	// SONIX_SIM_ZOOM scales the window, the touches with it: below 1 it shows
+	// the panel at the size it really is (the player's 3.3" at 262 ppi is
+	// about 0.36 of itself on a 93 ppi monitor; see simrun.sh --real-size).
+	const char *zoom = getenv("SONIX_SIM_ZOOM");
+	if (zoom && zoom[0]) {
+		float factor = strtof(zoom, NULL);
+		if (factor >= 0.1f && factor <= 4.0f) {
+			lv_sdl_window_set_zoom(disp, factor);
+		}
+	}
+
 	// Flushing the backbuffers once here avoids the initial viewport shift.
 	SDL_Renderer *renderer = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
 	if (renderer) {

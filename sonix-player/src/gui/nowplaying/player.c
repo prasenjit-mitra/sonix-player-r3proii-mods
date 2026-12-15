@@ -7,60 +7,66 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include "src/gui/library/browser.h"
+#include "src/gui/fonts/fonts.h"
 #include "src/gui/library/audiobookextras.h"
+#include "src/gui/library/browser.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/lyricsearch.h"
+#include "src/gui/nowplaying/miniplayer.h"
 #include "src/gui/nowplaying/ratingstrip.h"
-#include "src/gui/shell/indic.h"
-#include "src/gui/library/medialist.h"
-#include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/trackmenu.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/indic.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/scrolltext.h"
-#include "src/gui/nowplaying/trackmenu.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
-#include "src/system/device/power.h"
-#include "src/system/playback/sleeptimer.h"
-#include "src/system/gearboy/gearboy.h"
-#include "src/system/streaming/radio.h"
+#include "src/gui/streaming/navidromepage.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/eq.h"
 #include "src/system/audio/readahead.h"
-#include "src/system/playback/audiobook.h"
-#include "src/system/playback/device_state.h"
-#include "src/system/remote/airplay.h"
-#include "src/system/remote/dlna.h"
+#include "src/system/audio/replaygain.h"
+#include "src/system/audio/usbaudio.h"
+#include "src/system/audio/waveform.h"
+#include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
+#include "src/system/device/led.h"
+#include "src/system/device/power.h"
+#include "src/system/gearboy/gearboy.h"
 #include "src/system/library/library.h"
 #include "src/system/library/lrclib.h"
 #include "src/system/library/lyrics.h"
-#include "src/system/device/led.h"
+#include "src/system/net/wifi.h"
+#include "src/system/playback/audiobook.h"
+#include "src/system/playback/device_state.h"
 #include "src/system/playback/playlist.h"
+#include "src/system/playback/sleeptimer.h"
+#include "src/system/remote/airplay.h"
+#include "src/system/remote/dlna.h"
+#include "src/system/remote/sonixlink.h"
 #include "src/system/streaming/podcast.h"
 #include "src/system/streaming/podcastcache.h"
-#include "src/system/streaming/podcastsubs.h"
 #include "src/system/streaming/podcaststate.h"
+#include "src/system/streaming/podcastsubs.h"
 #include "src/system/streaming/qobuzcache.h"
+#include "src/system/streaming/qobuzsync.h"
+#include "src/system/streaming/radio.h"
+#include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/subsonicdl.h"
-#include "src/system/streaming/qobuzsync.h"
-#include "src/gui/streaming/navidromepage.h"
-#include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
-#include "src/system/core/utils.h"
-#include "src/system/audio/waveform.h"
-#include "src/system/net/wifi.h"
 
 #include "lvgl/src/core/lv_obj_event_private.h"
 #include "lvgl/lvgl.h"
@@ -116,7 +122,22 @@ static bool sheet_open; // the player panel is the page on show
 // block behind the controls; Studio, whose whole background is that blurred
 // picture already, moves down under it instead, the chevron and the heading
 // with it (back_btn_player_below_bar).
-static bool bar_always;
+static bool bar_always;		// the status bar stays up over the player: as set, or for HiBy's look
+static bool bar_always_set; // as the user set it, in the appearance settings
+static void bar_always_apply(bool on);
+
+// The player's HiBy arrangement, an experiment: the title and the artist under
+// the sleeve, over the clocks, with the track's five stars at the end of the
+// title's line, instead of in the head (which keeps the chevron and the
+// ellipsis). 0 puts them back in the head.
+#define HIBY_NAMES_BELOW 1
+// ... and where the five stars go with them: at the end of the title's line,
+// centred under the bar (which moves up for them), or at the end of the
+// artist's line.
+#define HIBY_STARS_TITLE 0
+#define HIBY_STARS_UNDER_BAR 1
+#define HIBY_STARS_ARTIST 2
+#define HIBY_STARS_AT HIBY_STARS_ARTIST
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -326,6 +347,7 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 static player_layout_t layout_choice; // the setting, saved in the config
 static bool layout_alt_now;		// and whether the current source can use it
 static bool layout_studio_now;	// likewise for the third arrangement
+static bool layout_hiby_now;	// the fourth: Studio's machinery in HiBy's arrangement
 // The shape of the track and the sleeve's colour: up with the alternative
 // layout, and kept when the words are shown over it.
 static bool layout_wave_now;
@@ -542,23 +564,17 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	audiobook_mode_valid = true;
 
 	if (prev_icon) {
-		lv_image_set_src(prev_icon, !skips                            ? &icon_skip_back
-									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
-									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
-																  : &icon_prev_10);
+		lv_image_set_src(prev_icon, !skips ? (layout_hiby_now ? &icon_hiby_prev : &icon_skip_back) : back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60 : back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30 : &icon_prev_10);
 	}
 	if (next_icon) {
-		lv_image_set_src(next_icon, !skips                               ? &icon_skip_forward
-									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
-									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
-																	 : &icon_next_10);
+		lv_image_set_src(next_icon, !skips ? (layout_hiby_now ? &icon_hiby_next : &icon_skip_forward) : forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60 : forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30 : &icon_next_10);
 	}
 	// A book has a menu of its own behind the usual glyph: chapters,
 	// bookmarks, summary. On a podcast the same button goes straight to the
 	// episodes, the only thing wanted from it, rather than to a menu whose one
 	// useful entry would always be picked.
 	if (more_btn_icon) {
-		lv_image_set_src(more_btn_icon, podcast && !book ? &icon_podcast_episodes : &icon_ellipsis_vertical);
+		lv_image_set_src(more_btn_icon, podcast && !book ? &icon_podcast_episodes : layout_hiby_now ? &icon_hiby_more : &icon_ellipsis_vertical);
 	}
 
 	// The star and the repeat mode are about the music library and its queue.
@@ -724,9 +740,12 @@ static void apply_playback_status(audio_status_t status) {
 	// not resume, it reconnects -- so the button says stop while it is on.
 	// Stopped, it goes back to play: the station stays loaded, and pressing
 	// it opens a fresh connection to the same one.
-	lv_image_set_src(play_btn_icon,
-					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
-	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+	if (layout_hiby_now) {
+		lv_image_set_src(play_btn_icon, live_mode ? (playing ? &icon_hiby_stop : &icon_hiby_play) : (playing ? &icon_hiby_pause : &icon_hiby_play));
+	} else {
+		lv_image_set_src(play_btn_icon, live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
+	}
+	lv_obj_set_style_image_recolor(play_btn_icon, layout_hiby_now ? lv_color_white() : chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
 	// Keep polling either way, just less often when nothing is playing. The
@@ -850,7 +869,7 @@ static void compose_format_line(void) {
 	}
 	const char *queue = lv_label_get_text(queue_position_label);
 	bool stars = ratingstrip_visible();
-	lv_obj_set_hidden(queue_position_label, stars);
+	lv_obj_set_hidden(queue_position_label, stars || layout_hiby_now);
 	char line[sizeof(format_raw) + 32];
 	if (stars && queue && queue[0]) {
 		snprintf(line, sizeof(line), format_raw[0] ? "%s  \xC2\xB7  %s" : "%s", queue, format_raw);
@@ -905,7 +924,9 @@ static void update_queue_position(void) {
 	device_state_t state;
 	device_state_get(&state);
 	char sid[SUBSONIC_ID_MAX];
-	if (playing_local_file(&state)) {
+	if (layout_hiby_now && !HIBY_NAMES_BELOW) {
+		ratingstrip_set_track(NULL); // HiBy's arrangement has no stars under the bar
+	} else if (playing_local_file(&state)) {
 		ratingstrip_set_track(state.current_file);
 	} else if (subsonic_player_rating() && current_navidrome_sid(sid, sizeof(sid))) {
 		// A server's tracks show their stars unless its settings turn them off.
@@ -1048,7 +1069,17 @@ static void cover_show(bool have_cover) {
 	}
 }
 
+static void hiby_paint(void);
+
+static void set_over_cover_raw(bool on);
+
+// set_over_cover_raw(), and HiBy's colours over it when that arrangement is up.
 static void set_over_cover(bool on) {
+	set_over_cover_raw(on);
+	hiby_paint();
+}
+
+static void set_over_cover_raw(bool on) {
 	over_cover_wanted = on;
 	// The e-ink look (theme.h): the page a reader's, paper-white with ink,
 	// with no blurred artwork behind the controls.
@@ -1057,7 +1088,10 @@ static void set_over_cover(bool on) {
 		if (player_menu) {
 			lv_obj_set_style_bg_image_opa(player_menu, LV_OPA_TRANSP, 0);
 		}
-	} else if (player_menu && !lyrics_look_on) {
+	} else if (player_menu && !lyrics_look_on && !layout_hiby_now) {
+		// Not in HiBy's: there the one blurred picture is behind the whole
+		// page, and the panel's own copy would be a second crop of it over the
+		// first. The other three keep theirs, as they always had it.
 		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
 	}
 	chrome_over_cover = on;
@@ -1286,6 +1320,7 @@ static void paint_alt_tint(void) {
 		set_over_cover(over_cover_wanted);
 		update_fav_button(); // which owns the star's colour in both arrangements
 		paint_transport_tint();
+		hiby_paint();
 		wave_drawn = -1;
 		return;
 	}
@@ -1430,6 +1465,129 @@ static lv_obj_t *studio_quality;	  // the icon and the format line under the sle
 static lv_obj_t *studio_quality_icon;
 static bool studio_up;
 static int studio_box_w, studio_box_h; // the panel this arrangement is laid out on
+
+// HiBy's arrangement, on top of Studio's: the sleeve from edge to edge, and
+// over its foot the play bar's switch, the play mode, the heart and the queue
+// around the page dot and the format. Built once, hidden but in this
+// arrangement.
+//
+// Every distance below is a number of pixels at the width of this screen, read
+// off HiBy's own player, and is measured from one of two lines: the centre of
+// its chevron (the head above the sleeve), or the foot of the sleeve (the
+// marks over it and the controls under it).
+#define HIBY_TITLE_UP 21				// the middle of the title's capitals, above the chevron's centre
+#define HIBY_ARTIST_DOWN 5				// the artist's, below it
+#define HIBY_ART_GAP 32					// the top of the sleeve, below it
+#define HIBY_FIND_GAP 46 // the lyrics finder's centre, left of the ellipsis's
+#define HIBY_CORNER_X 33				// the four marks near the corners, from the side edges
+#define HIBY_MARK_UP 96					// the play bar's switch and the heart, above the sleeve's foot
+#define HIBY_MODE_UP 32					// the play mode and the queue
+#define HIBY_DOT_D 5					// the page dot
+#define HIBY_DOT_UP 73					// ... above the foot
+#define HIBY_DOT_STEP 12				// ... centre to centre, as HiBy spaces its own
+#define HIBY_DOT_DIM LV_OPA_40			// ... a page not on show, as HiBy draws it
+#define HIBY_NUDGE 3					// the badges and the figures under them, as far left of the middle
+#define HIBY_BADGE_UP 50				// the middle of the row of badges, above the foot
+#define HIBY_BADGE_H 20					// ... the height of one drawn here
+#define HIBY_BADGE_IMG_H 21				// ... and of one of HiBy's bitmaps, margins included
+#define HIBY_BADGE_GAP 5				// ... and this far apart
+#define HIBY_DAC_ROW_DOWN 44			// the USB sound card's name, below the chevron's line
+#define HIBY_DAC_ROW_H 44				// ... and how far it pushes the sleeve down
+#define HIBY_DAC_RIGHT 7				// ... and in from the right edge
+#define HIBY_DETAIL_UP 21				// the middle of the figures' line, under it
+#define HIBY_RULE_H 14					// the bars between the figures
+#define HIBY_RULE_GAP 11				// ... this far from the figures
+#define HIBY_OVERLAY_H 132				// the band over the foot of the sleeve
+#define HIBY_BTN 48						// the play bar's switch and the queue
+#define HIBY_TRACK_H 3					// the bar: a thin line
+#define HIBY_KNOB_GROW 14				// and a round white knob on it
+#define HIBY_YELLOW 0xFFED05			// the played part of the bar, and the page dot
+#define HIBY_HR_GOLD 0xDDC78F			// the Hi-Res mark, as the Walkman's
+#define HIBY_PAGE_BG 0x101010			// the page behind everything, dark in either theme
+#define HIBY_EMPTY_BG 0x1E1E1E			// the square where a track has no artwork
+#define HIBY_EMPTY_MARK 0x8A8A8A		// and the mark on it
+#define HIBY_RED 0xFE0503				// the heart of a favourite
+#define HIBY_MENU_PAD 23				// the times and the bar, in from the edges: on the line the corner marks start on
+#define HIBY_TIMES_DOWN 53				// the clocks, below the sleeve's foot
+#define HIBY_BAR_DOWN 78				// the bar
+#define HIBY_TRANSPORT_DOWN 156			// the transport
+#define HIBY_STRIP_ROOM 160				// the track's five stars at the end of the title's line, and a gap
+#define HIBY_TRANSPORT_LIFT 16			// the transport, up from where the names' room would leave it
+#define HIBY_BAR_LIFT 14				// the clocks and the bar, up, when the stars go under the bar
+#define HIBY_STARS_DOWN 31				// ... and the stars' middle, this far under the bar's
+#define HIBY_NAMES_TITLE_DOWN 28		// the middle of the title's capitals, below the sleeve's foot
+#define HIBY_NAMES_GAP 27				// ... and of the artist's, below that
+#define HIBY_NAMES_ARTIST_OPA LV_OPA_60 // the artist lighter than the title, as Apple Music sets it
+#define HIBY_NAMES_ROOM 50				// how far the clocks, the bar and the transport move down for them
+// HiBy's own background (its AudioPlayActivity): the sleeve blurred, filling
+// the whole of its 1:2 screen, at half opacity on black under a further 44 %
+// of black -- 28 % of the picture's light. Here it is laid out as on that
+// screen, its foot on ours, so the controls sit over the same part of the
+// picture as they do on HiBy's.
+#define HIBY_SCREEN_H 960 // the R6 Pro II's screen at our width
+#define HIBY_BG_BLUR 8	  // ... the blur, as strong for its size as HiBy's
+#define HIBY_BG_PCT 28	  // ... and the light kept
+// The darkening of the sleeve's foot, measured on HiBy's: over the last 29 %
+// of the picture's height, evenly to nearly black at the edge.
+#define HIBY_FADE_PERMILLE 286
+#define HIBY_FOOT_OPA 248
+// The head comes in over the same darkening as the foot has, mirrored.
+#define HIBY_HEAD_SLIDE 28		 // how far the head drops in from as it appears
+#define HIBY_HEAD_MS 240		 // ... and how long it takes
+#define HIBY_TAP_SLOP 12		 // a press that moved no further is a tap
+#define HIBY_SWIPE_DOWN 40	 // ... and one this far down, from the sleeve's top half, brings the bar in
+#define HIBY_BAR_FADE_H 104	 // the light darkening under the status bar while it is up
+#define HIBY_BAR_FADE_OPA 150 // ... at its top, gone by its foot
+#define HIBY_TRANSPORT_GAP 21	 // between previous, pause and next
+static lv_obj_t *hiby_overlay;	 // the band over the foot of the sleeve
+static lv_obj_t *hiby_style_btn; // top left of the band: the play bar's style
+static lv_obj_t *hiby_queue_btn; // bottom right
+static lv_obj_t *hiby_dots[2];	 // the page dots: the sleeve, the words
+static bool hiby_dots_track; // the track playing is one that can have words
+static bool hiby_dots_on;	  // the dots are up: the track has words to page to
+// The badges under the dot, each up only while it has something to say:
+// see hiby_badges_update(). The first four are HiBy's own (its bitmap where
+// the build has it, its pill drawn where not).
+enum {
+	HIBY_BADGE_DSD,	  // a DSD track
+	HIBY_BADGE_LINK,  // a phone is driving the player
+	HIBY_BADGE_USB,	  // the sound goes out of the USB port
+	HIBY_BADGE_CODEC, // ... or to headphones, in that codec
+	HIBY_BADGE_DSP,	  // an effect is in the signal's way
+	HIBY_BADGE_HIRES, // a lossless track above CD quality
+	HIBY_BADGE_COUNT
+};
+static lv_obj_t *hiby_badges;				   // their row, centred over the figures
+static lv_obj_t *hiby_badge[HIBY_BADGE_COUNT]; // each one's outline
+#ifdef HIBY_ASSETS
+static lv_obj_t *hiby_codec_logo; // the codec's, where HiBy has one of its own (UAT, HWA)
+#endif
+static lv_obj_t *hiby_dac_row; // in the head: the USB sound card's name
+static lv_obj_t *hiby_dac_name;
+static bool hiby_dac_up;
+static lv_obj_t *hiby_detail[3]; // the rate, the depth and the bitrate
+static lv_obj_t *hiby_rule[2];	 // the bars between them
+static lv_obj_t *times_row;		 // elapsed and total: under the bar, or above it here
+static lv_obj_t *hiby_fade;		 // the foot of the sleeve darkening into the page below
+static lv_obj_t *hiby_floor;	 // the blurred sleeve below it, darkened further down
+static lv_obj_t *hiby_glow;		 // and above it, behind the title, a little lighter
+static int hiby_art_top(void);
+static lv_obj_t *hiby_top_fade; // the sleeve's top darkening under the head
+static lv_obj_t *hiby_strip;	// the track's five stars (ratingstrip.h): by the title here, under the bar elsewhere
+static bool hiby_head_wanted;	// the head is up (a tap on the sleeve says)
+static bool hiby_head_on;		// ... and where it is going or has got to
+static void hiby_head_sync(bool animate);
+static void hiby_dots_sync(void);
+static void lyrics_find_sync(bool full);
+static void hiby_washes_sync(void);
+static void hiby_tap_cb(lv_event_t *e);
+static int hiby_head_bottom(void);
+static int hiby_foot(void);
+static void hiby_put(void);
+static void hiby_take_back(void);
+static void hiby_place(void);
+static void hiby_paint(void);
+static bool hiby_badges_update(const device_state_t *state);
 static int menu_pad_ver = PLAYER_MENU_PAD_VER; // the controls block's spacing, see PLAYER_MENU_REF_HEIGHT
 static int menu_gap = PLAYER_MENU_GAP;
 static int studio_cover_size;
@@ -1572,6 +1730,7 @@ static void lyrics_fill(void) {
 	if (!lyrics_view) {
 		return;
 	}
+	hiby_dots_sync(); // the words are being read, or have come
 	lv_obj_clean(lyrics_view);
 	lyrics_pad();
 	lyrics_lit = -1;
@@ -1683,7 +1842,13 @@ static uint32_t sheet_opened_at; // lv_tick of the last player_sheet_open()
 #define LYRICS_PICK_MS 2500		 // a new song this soon after the player opened was picked
 
 static void lyrics_request(const device_state_t *state) {
-	if (!state->current_file[0] || !playing_lyrics_track(state)) {
+	bool track = state->current_file[0] && playing_lyrics_track(state);
+	if (track != hiby_dots_track) {
+		hiby_dots_track = track;
+		hiby_dots_sync();
+		lyrics_find_sync(lyrics_progress == LYRICS_FULL);
+	}
+	if (!track) {
 		return;
 	}
 	if (strcmp(state->current_file, lyrics_path) == 0) {
@@ -1951,7 +2116,27 @@ static void lyrics_find_sync(bool full) {
 	if (!lyrics_find_btn) {
 		return;
 	}
+	// HiBy's: beside the ellipsis, always up, on the sleeve and on the words
+	// alike, for any track that can have words (found or not yet).
+	if (layout_hiby_now) {
+		if (!hiby_dots_track) {
+			lv_obj_set_hidden(lyrics_find_btn, true);
+			return;
+		}
+		lyrics_find_make_room(NULL);
+		if (lv_image_get_src(lyrics_find_icon) != &icon_hiby_lyrics_search) {
+			lv_image_set_src(lyrics_find_icon, &icon_hiby_lyrics_search); // at the weight of HiBy's marks
+		}
+		lv_obj_set_pos(lyrics_find_btn, studio_box_w - HIBY_CORNER_X - HIBY_FIND_GAP - LYRICS_FIND_BTN / 2, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
+		lv_obj_set_style_image_recolor(lyrics_find_icon, lv_color_white(), 0);
+		lv_obj_set_hidden(lyrics_find_btn, false);
+		lv_obj_move_foreground(lyrics_find_btn);
+		return;
+	}
 	bool show = full && lyrics_now;
+	if (lv_image_get_src(lyrics_find_icon) != &icon_lyrics_search) {
+		lv_image_set_src(lyrics_find_icon, &icon_lyrics_search);
+	}
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
 		lyrics_find_make_room(NULL);
@@ -1965,7 +2150,7 @@ static void lyrics_find_sync(bool full) {
 		beside = lv_obj_get_width(fav_btn_obj);
 	}
 	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
-	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
+	lyrics_find_make_room(layout_hiby_now && HIBY_NAMES_BELOW ? NULL : layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
@@ -2005,6 +2190,11 @@ static void lyrics_progress_apply(int32_t progress) {
 	}
 
 	int32_t away = -(int32_t)cover_box_w * progress / LYRICS_FULL;
+	if (layout_hiby_now) {
+		hiby_head_sync(true); // the names come down over the words
+		hiby_dots_sync();
+		hiby_washes_sync();
+	}
 	if (layout_studio_now) {
 		lyrics_shift(studio_cover, away);
 		lyrics_shift(studio_empty, away);
@@ -2101,6 +2291,9 @@ static void lyrics_layout(void) {
 	}
 	int head_bottom = lyrics_head_top() + STUDIO_HEAD_H + STUDIO_BADGE_GAP;
 	int top = layout_alt_now || layout_studio_now ? head_bottom : back_btn_centre_y() + 28;
+	if (layout_hiby_now) {
+		top = hiby_head_bottom(); // the words begin under the head, which is up while they are
+	}
 	int pane_y = 0;
 	int x = 0, w = cover_box_w, h = cover_box_h - top;
 	if (layout_studio_now) {
@@ -2108,6 +2301,9 @@ static void lyrics_layout(void) {
 		int bottom = studio_box_h - STUDIO_BOTTOM;
 		if (layout_wave_now && wave_canvas) {
 			bottom -= WAVE_HEIGHT - PROGRESS_TRACK_HEIGHT;
+		}
+		if (layout_hiby_now) {
+			bottom = hiby_foot() - HIBY_OVERLAY_H; // the words end where the band over the sleeve begins
 		}
 		x = STUDIO_MARGIN;
 		w = studio_box_w - 2 * STUDIO_MARGIN;
@@ -2639,6 +2835,11 @@ static void lyrics_build(void) {
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSING, (void *)(uintptr_t) true);
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_RELEASED, (void *)(uintptr_t) true);
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t) true);
+	// In HiBy's arrangement a tap on it brings the head in and takes it away.
+	lv_obj_add_event_cb(cover_panel, hiby_tap_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(cover_panel, hiby_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(cover_panel, hiby_tap_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(cover_panel, hiby_tap_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
 // Studio's background for the other two arrangements -- the sleeve blurred at
@@ -2765,6 +2966,14 @@ static const lv_image_dsc_t *studio_quality_mark(const device_state_t *state) {
 // before the panel has been laid out -- which is where the artwork is ordered
 // at the size this arrangement will draw it.
 static int studio_cover_geometry(int *top_out) {
+	if (layout_hiby_now) {
+		// From edge to edge, decoded square at the width of the screen and
+		// shown cropped to the height there is: nothing resampled.
+		if (top_out) {
+			*top_out = hiby_art_top();
+		}
+		return studio_box_w;
+	}
 	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
 	if (head_top < 2) {
 		head_top = 2;
@@ -2842,6 +3051,9 @@ static void studio_place(void) {
 	lv_obj_set_size(studio_quality, size, STUDIO_QUALITY_H);
 	lv_obj_set_pos(studio_quality, cover_x, cover_y + size + STUDIO_QUALITY_GAP);
 
+	if (layout_hiby_now) {
+		hiby_place();
+	}
 	lyrics_layout();
 }
 
@@ -2873,6 +3085,18 @@ static void studio_refresh_cover(void) {
 		// headphones for a book, the aerial for a station.
 		lv_image_set_src(studio_empty_icon, lv_image_get_src(cover_placeholder_icon));
 		lv_obj_set_style_image_recolor(studio_empty_icon, theme()->text_secondary, 0);
+	}
+	// HiBy's page is dark in either theme, so its white marks always read: the
+	// square is a dark grey edge to edge there, the page's own panel elsewhere.
+	if (studio_empty) {
+		if (layout_hiby_now) {
+			lv_obj_set_style_bg_color(studio_empty, lv_color_hex(HIBY_EMPTY_BG), 0);
+			lv_obj_set_style_radius(studio_empty, 0, 0);
+			lv_obj_set_style_image_recolor(studio_empty_icon, lv_color_hex(HIBY_EMPTY_MARK), 0);
+		} else {
+			lv_obj_remove_local_style_prop(studio_empty, LV_STYLE_BG_COLOR, 0);
+			lv_obj_set_style_radius(studio_empty, 8, 0);
+		}
 	}
 
 	if (studio_bg) {
@@ -2933,10 +3157,1140 @@ static void song_info_layout_cb(lv_event_t *e) {
 // Puts the ellipsis and the star back where every other arrangement keeps them,
 // and takes the panel down. Called before each arrangement is laid out, so the
 // two that know nothing about Studio find the page as they left it.
+// ---------------------------------------------------------------------------
+// HiBy: Studio's machinery in HiBy's own arrangement
+//
+// The head as Studio's (the title and the artist centred, the ellipsis on the
+// right) with a chevron on the left that puts the player away; the sleeve from
+// edge to edge under it; over the foot of the sleeve the play bar's switch on
+// the left and the heart on the right, lower down the play mode and the queue,
+// and between them a page dot with the format's figures, badged DSD when the
+// track is one; below, the two times over a thin bar played in yellow, and thin
+// glyphs for the transport. The bitmaps and the face are HiBy's own where the
+// build has them (icons.h, fonts.h).
+// ---------------------------------------------------------------------------
+
+static bool hiby_up;														  // the pieces are in this arrangement (hiby_put)
+static int32_t hiby_saved_col_w;											  // the names' column's own width, put back
+static int32_t hiby_saved_col_gap = 4; // ... and the gap between its two lines
+static int32_t hiby_saved_pad_left, hiby_saved_pad_right, hiby_saved_pad_ver; // the controls' own, put back
+static int32_t hiby_saved_gap, hiby_saved_row_shift;
+static const lv_font_t *hiby_saved_title_font, *hiby_saved_artist_font, *hiby_saved_clock_font;
+static int32_t hiby_saved_artist_space, hiby_saved_clock_space;
+
+// The top of the sleeve: below the chevron's line, with the artist between,
+// and lower again while the USB sound card's name takes a line of its own.
+// The sleeve starts at the very top: the head is laid over it when it is up.
+static int hiby_art_top(void) { return 0; }
+
+// The sleeve's foot: square, all of the picture, as far as there is room.
+static int hiby_foot(void) {
+	int top = hiby_art_top();
+	return top + (studio_box_h - top < studio_box_w ? studio_box_h - top : studio_box_w);
+}
+
+// Where the head ends, for what is placed under it (the lyrics).
+static int hiby_head_bottom(void) { return back_btn_centre_y() + HIBY_ART_GAP + (hiby_dac_up ? HIBY_DAC_ROW_H : 0); }
+
+// Where the middle of a line's ink falls, from the top of the line. Asked of
+// the face for a capital (or a digit), so that it holds at every size the
+// interface is drawn at.
+static int32_t line_cap_centre(const lv_font_t *font, uint32_t letter) {
+	int32_t line = lv_font_get_line_height(font);
+	lv_font_glyph_dsc_t g;
+	if (lv_font_get_glyph_dsc(font, &g, letter, 0) && g.box_h > 0) {
+		// A glyph's box is placed box_h + ofs_y above the baseline, which is
+		// base_line up from the bottom of the line.
+		return line - font->base_line - g.box_h - g.ofs_y + g.box_h / 2;
+	}
+	return line / 2;
+}
+
+// The head: the two names between the status bar and the sleeve, each with the
+// middle of its capitals on its own line, and the ellipsis as near the right
+// edge as the chevron is to the left.
+static void hiby_place_head(int head_top) {
+	int screen_w = studio_box_w;
+	int centre = back_btn_centre_y();
+	if (studio_head) {
+		lv_obj_set_pos(studio_head, 0, head_top);
+		lv_obj_set_size(studio_head, screen_w, STUDIO_HEAD_H);
+	}
+	if (studio_text_col && song_title_label && song_artist_label && !HIBY_NAMES_BELOW) {
+		const lv_font_t *title_font = lv_obj_get_style_text_font(song_title_label, 0);
+		int32_t top = centre - HIBY_TITLE_UP - line_cap_centre(title_font, 'H');
+		int32_t artist_top = centre + HIBY_ARTIST_DOWN - line_cap_centre(lv_obj_get_style_text_font(song_artist_label, 0), 'C');
+		lv_obj_set_style_pad_row(studio_text_col, artist_top - top - lv_font_get_line_height(title_font), 0);
+		lv_obj_align(studio_text_col, LV_ALIGN_TOP_MID, 0, top - head_top);
+	}
+	if (more_btn_obj && studio_head) {
+		lv_obj_align(more_btn_obj, LV_ALIGN_TOP_MID, screen_w / 2 - HIBY_CORNER_X, centre - head_top - lv_obj_get_height(more_btn_obj) / 2);
+	}
+}
+
+// The buttons in the corners of the band over the sleeve's foot: the play
+// bar's switch and the heart, over the play mode (or the gauge that stands in
+// for it on a book) and the queue. Each is centred on its mark, whatever size
+// the button is: a button is as large as a finger needs, and the mark is not.
+static void hiby_place_marks(int w) {
+	struct {
+		lv_obj_t *obj;
+		int x, up; // the mark's centre: from the left edge, and above the foot
+	} const marks[] = {
+		{hiby_style_btn, HIBY_CORNER_X, HIBY_MARK_UP}, {fav_btn_obj, w - HIBY_CORNER_X, HIBY_MARK_UP}, {repeat_btn_obj, HIBY_CORNER_X, HIBY_MODE_UP}, {speed_btn_obj, HIBY_CORNER_X, HIBY_MODE_UP}, {hiby_queue_btn, w - HIBY_CORNER_X, HIBY_MODE_UP},
+	};
+	for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+		if (marks[i].obj) {
+			// lv_obj_align() and not lv_obj_set_pos(): a button carries the
+			// alignment it was last given, and its x and y are offsets from that.
+			lv_obj_align(marks[i].obj, LV_ALIGN_TOP_LEFT, marks[i].x - lv_obj_get_width(marks[i].obj) / 2, HIBY_OVERLAY_H - marks[i].up - lv_obj_get_height(marks[i].obj) / 2);
+		}
+	}
+}
+
+// Below the sleeve: the clocks over the bar, the transport under it, each on
+// its own line. The three were taken out of the controls block's flow for this
+// arrangement (hiby_put), so each goes where HiBy has it rather than where the
+// gaps between the rows would leave it.
+// The title over the artist, under the sleeve, against the left edge the clocks
+// and the bar start from, each with the middle of its capitals on its line
+// (HIBY_NAMES_BELOW).
+static void hiby_place_names(int foot) {
+	if (!HIBY_NAMES_BELOW || !studio_text_col || !song_title_label || !song_artist_label) {
+		return;
+	}
+	const lv_font_t *title_font = lv_obj_get_style_text_font(song_title_label, 0);
+	int32_t top = foot + HIBY_NAMES_TITLE_DOWN - line_cap_centre(title_font, 'H');
+	int32_t artist_top = foot + HIBY_NAMES_TITLE_DOWN + HIBY_NAMES_GAP - line_cap_centre(lv_obj_get_style_text_font(song_artist_label, 0), 'C');
+	lv_obj_set_style_pad_row(studio_text_col, artist_top - top - lv_font_get_line_height(title_font), 0);
+	int names_w = studio_box_w - 2 * HIBY_MENU_PAD;
+	lv_obj_set_width(studio_text_col, names_w - (HIBY_STARS_AT == HIBY_STARS_TITLE ? HIBY_STRIP_ROOM : 0));
+	// The artist, alone, short of the stars when they are on its line.
+	lv_obj_set_width(song_artist_label, HIBY_STARS_AT == HIBY_STARS_ARTIST ? names_w - HIBY_STRIP_ROOM : lv_pct(100));
+	lv_obj_set_flex_align(studio_text_col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_text_align(studio_text_col, LV_TEXT_ALIGN_LEFT, 0);
+	lv_obj_align(studio_text_col, LV_ALIGN_TOP_LEFT, HIBY_MENU_PAD, top);
+	// The five stars: at the other end of the title's line or the artist's,
+	// their middle on the capitals' middle and their right edge on the line the
+	// heart ends on; or centred under the bar, between it and the transport.
+	if (hiby_strip && lv_obj_get_parent(hiby_strip) != times_row) {
+		int half = lv_obj_get_height(hiby_strip) / 2;
+		if (HIBY_STARS_AT == HIBY_STARS_UNDER_BAR) {
+			int bar = foot + HIBY_NAMES_ROOM + HIBY_BAR_DOWN - HIBY_BAR_LIFT;
+			lv_obj_align(hiby_strip, LV_ALIGN_TOP_MID, 0, bar + HIBY_STARS_DOWN - half);
+		} else {
+			int line = foot + HIBY_NAMES_TITLE_DOWN + (HIBY_STARS_AT == HIBY_STARS_ARTIST ? HIBY_NAMES_GAP : 0);
+			lv_obj_align(hiby_strip, LV_ALIGN_TOP_RIGHT, -HIBY_MENU_PAD, line - half);
+		}
+	}
+}
+
+static void hiby_place_floor(int foot, int screen_h) {
+	if (!player_menu) {
+		return;
+	}
+	foot += HIBY_NAMES_BELOW ? HIBY_NAMES_ROOM : 0; // the names go between the sleeve and the clocks
+	// The sizes were only just changed (hiby_put): a button in a row is not
+	// measured again until the layout runs, so run it before reading any.
+	lv_obj_update_layout(player_menu);
+	int top = screen_h - lv_obj_get_height(player_menu);									  // with no padding of its own (hiby_put)
+	int lift = HIBY_NAMES_BELOW && HIBY_STARS_AT == HIBY_STARS_UNDER_BAR ? HIBY_BAR_LIFT : 0; // room for the stars under the bar
+	if (times_row && elapsed_label) {
+		const lv_font_t *font = lv_obj_get_style_text_font(elapsed_label, 0);
+		lv_obj_align(times_row, LV_ALIGN_TOP_MID, 0, foot + HIBY_TIMES_DOWN - lift - top - line_cap_centre(font, '0'));
+	}
+	if (progress_slider) {
+		lv_obj_align(progress_slider, LV_ALIGN_TOP_MID, 0, foot + HIBY_BAR_DOWN - lift - top - HIBY_TRACK_H / 2);
+	}
+	if (controls_row) {
+		// The row's buttons are centred across it, so its middle is the transport's.
+		lv_obj_align(controls_row, LV_ALIGN_TOP_MID, 0, foot + HIBY_TRANSPORT_DOWN - (HIBY_NAMES_BELOW ? HIBY_TRANSPORT_LIFT : 0) - top - lv_obj_get_height(controls_row) / 2);
+	}
+}
+
+// The bar itself, drawn here and not by LVGL: HiBy's played part is as thin as
+// the track under it, and LVGL gives a bar's indicator five rows at the very
+// least. So both parts of the slider are left transparent and the track and the
+// played part are painted before the widget draws, and the knob then comes down
+// over them, as HiBy's thumb sits on its line. Only while this arrangement is
+// up (hiby_put, hiby_take_back).
+static void hiby_bar_draw_cb(lv_event_t *e) {
+	lv_obj_t *slider = lv_event_get_current_target(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+
+	// The line runs the slider's width less its padding, and the played part
+	// ends where LVGL parks the knob: the value's share of that length.
+	lv_area_t track;
+	lv_obj_get_coords(slider, &track);
+	track.x1 += lv_obj_get_style_pad_left(slider, LV_PART_MAIN);
+	track.x2 -= lv_obj_get_style_pad_right(slider, LV_PART_MAIN);
+	int32_t low = lv_slider_get_min_value(slider);
+	int32_t range = lv_slider_get_max_value(slider) - low;
+	int32_t length = range > 0 ? (int32_t)(((int64_t)lv_area_get_width(&track) * (lv_slider_get_value(slider) - low)) / range) : 0;
+
+	// The colours are the bar's own; the track is its colour at this
+	// arrangement's weight. (Asked of the styles and not of
+	// lv_obj_init_draw_rect_dsc(), which leaves a transparent part's colour
+	// unread.)
+	lv_draw_rect_dsc_t dsc;
+	lv_draw_rect_dsc_init(&dsc);
+	dsc.base.layer = layer;
+	dsc.radius = lv_obj_get_style_radius(slider, LV_PART_MAIN);
+	dsc.bg_color = lv_obj_get_style_bg_color(slider, LV_PART_MAIN);
+	dsc.bg_opa = LV_OPA_30;
+	lv_draw_rect(layer, &dsc, &track);
+	if (length > 0) {
+		lv_area_t played = track;
+		played.x2 = track.x1 + length - 1;
+		dsc.bg_color = lv_obj_get_style_bg_color(slider, LV_PART_INDICATOR);
+		dsc.bg_opa = LV_OPA_COVER;
+		lv_draw_rect(layer, &dsc, &played);
+	}
+}
+
+// The format's figures as one line over the sleeve's foot, a little left of
+// the middle as HiBy has it: the rate, a bar, the depth, a bar, the bitrate,
+// with what is missing left out together with its bar. Called again whenever
+// a figure changes or the fonts do.
+static void hiby_place_detail(void) {
+	if (!hiby_overlay || !hiby_detail[0]) {
+		return;
+	}
+	lv_obj_update_layout(hiby_overlay); // the labels were only just given their words
+	const int font = line_cap_centre(lv_obj_get_style_text_font(hiby_detail[0], 0), '0');
+	int middle = HIBY_OVERLAY_H - HIBY_DETAIL_UP; // the digits' middle, from the top of the band
+	int shown[3], count = 0, wide = 0;
+	for (int i = 0; i < 3; i++) {
+		bool has = lv_label_get_text(hiby_detail[i])[0] != '\0';
+		lv_obj_set_hidden(hiby_detail[i], !has);
+		if (has) {
+			shown[count++] = i;
+			wide += lv_obj_get_width(hiby_detail[i]);
+		}
+	}
+	int rules = count > 0 ? count - 1 : 0;
+	int x = studio_box_w / 2 - HIBY_NUDGE - (wide + rules * (1 + 2 * HIBY_RULE_GAP)) / 2;
+	for (int i = 0; i < rules; i++) {
+		lv_obj_set_pos(hiby_detail[shown[i]], x, middle - font);
+		x += lv_obj_get_width(hiby_detail[shown[i]]) + HIBY_RULE_GAP;
+		lv_obj_set_pos(hiby_rule[i], x, middle - HIBY_RULE_H / 2);
+		x += 1 + HIBY_RULE_GAP;
+	}
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_hidden(hiby_rule[i], i >= rules);
+	}
+	if (count) {
+		lv_obj_set_pos(hiby_detail[shown[count - 1]], x, middle - font);
+	}
+}
+
+static void hiby_place(void) {
+	if (!hiby_overlay) {
+		return;
+	}
+	int w = studio_box_w;
+	int top = hiby_art_top();
+	int foot = hiby_foot(); // everything over the sleeve's foot, and under it, is placed from here
+	int h = foot - top;
+	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
+	if (head_top < 2) {
+		head_top = 2;
+	}
+
+	lv_obj_set_size(studio_cover, w, h);
+	lv_obj_set_pos(studio_cover, 0, top);
+	lv_image_set_inner_align(studio_cover, LV_IMAGE_ALIGN_CENTER); // cropped, not squeezed
+	lv_obj_set_size(studio_empty, w, h);
+	lv_obj_set_pos(studio_empty, 0, top);
+
+	hiby_place_head(head_top);
+
+	lv_obj_set_size(hiby_overlay, w, HIBY_OVERLAY_H);
+	lv_obj_set_pos(hiby_overlay, 0, foot - HIBY_OVERLAY_H);
+	hiby_place_marks(w);
+	hiby_place_detail();
+	// The USB sound card's name, where HiBy puts it: under the chevron's line,
+	// against the right edge.
+	if (hiby_dac_row) {
+		lv_obj_update_layout(hiby_dac_row); // as wide as its word
+		lv_obj_set_pos(hiby_dac_row, w - HIBY_DAC_RIGHT - lv_obj_get_width(hiby_dac_row), back_btn_centre_y() + HIBY_DAC_ROW_DOWN);
+	}
+	int fade_h = h * HIBY_FADE_PERMILLE / 1000;
+	lv_obj_set_size(hiby_fade, w, fade_h);
+	lv_obj_set_pos(hiby_fade, 0, foot - fade_h);
+	lv_obj_set_size(hiby_top_fade, w, HIBY_BAR_FADE_H);
+	lv_obj_set_pos(hiby_top_fade, 0, top);
+
+	// The floor and the glow are on the page itself, over its blurred sleeve.
+	int screen_w = lv_obj_get_width(player_screen);
+	int screen_h = lv_obj_get_height(player_screen);
+	// The blurred picture as HiBy's taller screen has it, its foot on ours.
+	if (studio_bg) {
+		lv_obj_set_size(studio_bg, screen_w, HIBY_SCREEN_H);
+		lv_obj_set_pos(studio_bg, 0, screen_h - HIBY_SCREEN_H);
+	}
+	lv_obj_set_size(hiby_floor, screen_w, screen_h - foot);
+	lv_obj_set_pos(hiby_floor, 0, foot);
+	lv_obj_set_size(hiby_glow, screen_w, top);
+	lv_obj_set_pos(hiby_glow, 0, 0);
+
+	hiby_place_floor(foot, screen_h);
+	hiby_place_names(foot);
+}
+
+// The colours of this arrangement, over whatever set_over_cover() painted.
+static void hiby_paint(void) {
+	if (!hiby_up) {
+		return;
+	}
+	lv_obj_t *const glyphs[] = {prev_icon, next_icon, play_btn_icon};
+	for (size_t i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); i++) {
+		if (glyphs[i]) {
+			lv_obj_set_style_image_recolor(glyphs[i], lv_color_white(), 0);
+			lv_obj_set_style_image_recolor_opa(glyphs[i], LV_OPA_COVER, 0);
+		}
+	}
+	if (play_btn) {
+		lv_obj_set_style_bg_opa(play_btn, LV_OPA_TRANSP, 0);
+	}
+	if (more_btn_icon) {
+		lv_obj_set_style_image_recolor(more_btn_icon, lv_color_white(), 0);
+	}
+	// HiBy's artist is white like its title, only set smaller: not dimmed. Under
+	// the sleeve it is lighter, as Apple Music has it (HIBY_NAMES_ARTIST_OPA).
+	lv_obj_t *const text[] = {song_title_label, song_artist_label, elapsed_label, remaining_label};
+	for (size_t i = 0; i < sizeof(text) / sizeof(text[0]); i++) {
+		if (text[i]) {
+			lv_obj_set_style_text_color(text[i], lv_color_white(), 0);
+		}
+	}
+	if (HIBY_NAMES_BELOW && song_artist_label) {
+		lv_obj_set_style_text_opa(song_artist_label, HIBY_NAMES_ARTIST_OPA, 0);
+	}
+	// The colours of the track and the played part are read by hiby_bar_draw_cb,
+	// which draws them: the widget's own two are kept off the screen.
+	if (progress_slider) {
+		lv_obj_set_style_bg_color(progress_slider, lv_color_white(), LV_PART_MAIN);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_MAIN);
+		lv_obj_set_style_bg_color(progress_slider, lv_color_hex(HIBY_YELLOW), LV_PART_INDICATOR);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(progress_slider, lv_color_white(), LV_PART_KNOB);
+		lv_obj_set_style_border_width(progress_slider, 0, LV_PART_KNOB);
+		lv_obj_set_style_pad_all(progress_slider, HIBY_KNOB_GROW, LV_PART_KNOB);
+		lv_obj_set_style_height(progress_slider, HIBY_TRACK_H, 0);
+	}
+}
+
+static void lyrics_commit(bool on);
+
+// HiBy's play bar switch changes the shape its progress takes. Here each shape
+// is an arrangement of the whole page, so the switch is the setting itself:
+// the next arrangement along is put up, this one again after the last.
+static void hiby_style_cb(lv_event_t *e) {
+	(void)e;
+	player_layout_set((player_layout_t)(((int)layout_choice + 1) % (PLAYER_LAYOUT_HIBY + 1)));
+}
+
+static void hiby_queue_cb(lv_event_t *e) {
+	(void)e;
+	trackmenu_open_queue();
+}
+
+// Redraws the transport for the arrangement now in force: the thin glyphs here,
+// the usual ones elsewhere (a book keeps its jump glyphs either way).
+static void hiby_transport_refresh(void) {
+	audiobook_mode_valid = false;
+	apply_audiobook_mode(audiobook_mode, podcast_mode);
+	device_state_t state;
+	device_state_get(&state);
+	apply_playback_status(state.status);
+}
+
+// The head -- status bar, chevron, title and artist, ellipsis, the USB card's
+// name -- and the darkening under it, at `v` of the way in (0 gone, 256 up):
+// dropping into place from HIBY_HEAD_SLIDE above as it fades in.
+// How far the words are in, of 256. Behind the words is HiBy's own background,
+// the blurred picture alone: the sleeve's two darkenings go as they come in.
+static int32_t hiby_words_in(void) { return lyrics_progress * 256 / LYRICS_FULL; }
+
+static int32_t hiby_head_v; // how far in the head is (hiby_head_apply), of 256
+
+// The sleeve's darkenings, at the strength the swipe between the sleeve and
+// the words has got to.
+static void hiby_washes_sync(void) {
+	int32_t in = hiby_words_in();
+	if (hiby_fade) {
+		lv_obj_set_style_opa(hiby_fade, (lv_opa_t)((256 - in) * LV_OPA_COVER / 256), 0);
+	}
+	if (hiby_top_fade) {
+		lv_obj_set_style_opa(hiby_top_fade, (lv_opa_t)(hiby_head_v * (256 - in) / 256 * LV_OPA_COVER / 256), 0);
+	}
+}
+
+static void hiby_head_apply(int32_t v) {
+	hiby_head_v = v;
+	lv_opa_t opa = (lv_opa_t)(v * LV_OPA_COVER / 256);
+	int32_t dy = -(int32_t)(256 - v) * HIBY_HEAD_SLIDE / 256;
+	// Only the status bar and the darkening under it come and go: the
+	// chevron, the lyrics finder and the ellipsis stay up all the time.
+	hiby_washes_sync();
+	// The bar is every page's: only while the player is up.
+	if (player_sheet_is_open()) {
+		topbar_set_slide(dy, opa);
+	}
+}
+
+static void hiby_head_exec(void *obj, int32_t v) {
+	(void)obj;
+	hiby_head_apply(v);
+}
+
+// All the way out: nothing of the head left to see or to press.
+static void hiby_head_gone(void) {
+	if (hiby_top_fade) {
+		lv_obj_set_hidden(hiby_top_fade, true);
+	}
+	if (player_sheet_is_open()) {
+		topbar_set_hidden(true);
+	}
+}
+
+static void hiby_head_out_cb(lv_anim_t *a) {
+	(void)a;
+	if (!hiby_head_on) {
+		hiby_head_gone();
+	}
+}
+
+// The head up while it is wanted, and while the words are up (they need the
+// names over them); otherwise away, leaving the sleeve to the top of the screen.
+static void hiby_head_sync(bool animate) {
+	if (!hiby_up || !hiby_top_fade) {
+		return;
+	}
+	bool on = hiby_head_wanted || lyrics_progress > 0;
+	if (on == hiby_head_on) {
+		return;
+	}
+	hiby_head_on = on;
+	int32_t from = on ? 0 : 256;
+	lv_anim_delete(hiby_top_fade, hiby_head_exec);
+	if (on) {
+		// Everything there before the first frame of its way in.
+		lv_obj_set_hidden(hiby_top_fade, false);
+		if (player_sheet_is_open()) {
+			topbar_set_hidden(false);
+		}
+	}
+	if (!animate) {
+		hiby_head_apply(on ? 256 : 0);
+		if (!on) {
+			hiby_head_gone();
+		}
+		return;
+	}
+	// From wherever a reversed one had got to.
+	int32_t now = hiby_head_v;
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, hiby_top_fade);
+	lv_anim_set_exec_cb(&a, hiby_head_exec);
+	lv_anim_set_values(&a, lv_obj_is_hidden(hiby_top_fade) ? from : now, on ? 256 : 0);
+	lv_anim_set_duration(&a, HIBY_HEAD_MS);
+	lv_anim_set_path_cb(&a, on ? lv_anim_path_ease_out : lv_anim_path_ease_in);
+	lv_anim_set_completed_cb(&a, hiby_head_out_cb);
+	lv_anim_start(&a);
+}
+
+// The brighter dot on the page more than half in: the sleeve, or the words.
+static void hiby_dots_sync(void) {
+	if (!hiby_dots[0]) {
+		return;
+	}
+	// No words, no second page to point at: the dots come only with lyrics,
+	// in the tags or in a .lrc beside the file, downloaded or not. While a
+	// new track's are still being read they stay as they were, so a song
+	// following one with words does not blink them off and on.
+	if (!hiby_dots_track) {
+		hiby_dots_on = false;
+	} else if (lyrics_loaded) {
+		hiby_dots_on = lyrics_cur.count > 0;
+	}
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_hidden(hiby_dots[i], !hiby_dots_on);
+	}
+	bool words = lyrics_progress > LYRICS_FULL / 2;
+	lv_obj_set_style_bg_opa(hiby_dots[0], words ? HIBY_DOT_DIM : LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(hiby_dots[1], words ? LV_OPA_COVER : HIBY_DOT_DIM, 0);
+}
+
+// Leaving the arrangement: the head and the bar plain again for the next one.
+static void hiby_head_reset(void) {
+	if (hiby_top_fade) {
+		lv_anim_delete(hiby_top_fade, hiby_head_exec);
+	}
+	lv_obj_t *const parts[] = {studio_head, hiby_dac_row, lyrics_find_btn};
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		if (parts[i]) {
+			lv_obj_remove_local_style_prop(parts[i], LV_STYLE_TRANSLATE_Y, 0);
+			lv_obj_remove_local_style_prop(parts[i], LV_STYLE_OPA, 0);
+		}
+	}
+	if (studio_head) {
+		lv_obj_set_hidden(studio_head, false);
+	}
+	back_btn_player_tuck(false);
+	back_btn_player_slide(0, LV_OPA_COVER);
+	topbar_set_slide(0, LV_OPA_COVER);
+	if (player_sheet_is_open() && bar_always_set) {
+		topbar_set_hidden(false); // the setting's: the bar stays over the player
+	}
+	hiby_head_on = false;
+	lyrics_find_sync(false);
+}
+
+// A tap on the sleeve brings the head in, the next one takes it away. A tap
+// and not the end of a swipe: the sheet and the lyrics are both pulled by the
+// sleeve, and a short swipe is a click to LVGL too.
+static void hiby_tap_cb(lv_event_t *e) {
+	static lv_point_t down;
+	lv_indev_t *indev = lv_indev_active();
+	if (!layout_hiby_now || !hiby_up || !indev) {
+		return;
+	}
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		lv_indev_get_point(indev, &down);
+		return;
+	}
+	lv_point_t up;
+	lv_indev_get_point(indev, &up);
+	if (lyrics_progress > 0 || player_sheet_drag_active()) {
+		return; // the words are up, and the bar with them
+	}
+	if (lv_event_get_code(e) != LV_EVENT_SHORT_CLICKED) {
+		// A finger drawn down from the sleeve's top half brings the bar in,
+		// as a phone's does from the top of its screen.
+		lv_area_t sleeve;
+		lv_obj_get_coords(cover_panel, &sleeve);
+		int32_t dy = up.y - down.y;
+		if (dy >= HIBY_SWIPE_DOWN && dy > 2 * LV_ABS(up.x - down.x) && down.y < (sleeve.y1 + sleeve.y2) / 2 && !hiby_head_wanted) {
+			hiby_head_wanted = true;
+			hiby_head_sync(true);
+		}
+		return;
+	}
+	if (LV_ABS(up.x - down.x) > HIBY_TAP_SLOP || LV_ABS(up.y - down.y) > HIBY_TAP_SLOP) {
+		return;
+	}
+	hiby_head_wanted = !hiby_head_wanted;
+	hiby_head_sync(true);
+}
+
+static void hiby_put(void) {
+	if (!hiby_overlay) {
+		return;
+	}
+	bool again = hiby_up; // left here by a put that nothing has undone yet
+	hiby_up = true;
+
+	// The back button turns into HiBy's chevron: pointing down, thin, no halo,
+	// and on a line of its own between the two names (switcher.c places it).
+	back_btn_player_chevron_down(true);
+	// Dark under everything, whatever the theme: with no artwork there is no
+	// blurred picture, and the page's own light colour would swallow the white.
+	lv_obj_set_style_bg_color(player_screen, lv_color_hex(HIBY_PAGE_BG), 0);
+
+	// Sizes of their own, as HiBy has them: set in Roboto (the main face
+	// stands in when there is none), a title over a smaller artist, and the
+	// clocks and the figures each their size. The page's own are kept, to go
+	// back on when this arrangement is left.
+	if (!again) {
+		hiby_saved_title_font = song_title_label ? lv_obj_get_style_text_font(song_title_label, 0) : NULL;
+		hiby_saved_artist_font = song_artist_label ? lv_obj_get_style_text_font(song_artist_label, 0) : NULL;
+		hiby_saved_clock_font = elapsed_label ? lv_obj_get_style_text_font(elapsed_label, 0) : NULL;
+		hiby_saved_artist_space = song_artist_label ? lv_obj_get_style_text_letter_space(song_artist_label, 0) : 0;
+		hiby_saved_clock_space = elapsed_label ? lv_obj_get_style_text_letter_space(elapsed_label, 0) : 0;
+	}
+	if (song_title_label) {
+		// Under the sleeve, Apple Music's way: a larger, heavier title over a
+		// lighter artist. In the head, HiBy's.
+		lv_obj_set_style_text_font(song_title_label, HIBY_NAMES_BELOW ? &font_hiby_22_semibold : &font_hiby_18, 0);
+	}
+	if (HIBY_NAMES_BELOW && studio_text_col) {
+		// Out of the head, which comes and goes, to stay under the sleeve.
+		lv_obj_set_parent(studio_text_col, studio_box);
+		lv_obj_move_foreground(studio_text_col);
+	}
+	if (song_artist_label) {
+		lv_obj_set_style_text_font(song_artist_label, HIBY_NAMES_BELOW ? &font_hiby_18 : &font_hiby_12, 0);
+		lv_obj_set_style_text_letter_space(song_artist_label, 0, 0);
+	}
+	lv_obj_t *const clocks[] = {elapsed_label, remaining_label};
+	for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
+		if (clocks[i]) {
+			lv_obj_set_style_text_font(clocks[i], &font_hiby_14, 0);
+			lv_obj_set_style_text_letter_space(clocks[i], 0, 0);
+		}
+	}
+
+	// The format goes over the sleeve, as the badge and the figures.
+	lv_obj_set_hidden(studio_quality, true);
+	lv_obj_set_hidden(hiby_fade, false);
+	lv_obj_move_foreground(hiby_fade);
+	lv_obj_set_hidden(hiby_overlay, false);
+	lv_obj_move_foreground(hiby_overlay);
+	// The head over the sleeve's top, on its own darkening.
+	lv_obj_set_hidden(hiby_top_fade, false);
+	lv_obj_move_foreground(hiby_top_fade);
+	if (studio_head) {
+		lv_obj_move_foreground(studio_head);
+	}
+	if (hiby_dac_row) {
+		lv_obj_move_foreground(hiby_dac_row);
+	}
+	// Just above the blurred sleeve, under everything else on the page.
+	lv_obj_set_hidden(hiby_glow, false);
+	lv_obj_move_to_index(hiby_floor, studio_bg ? lv_obj_get_index(studio_bg) + 1 : 0);
+	lv_obj_move_to_index(hiby_glow, lv_obj_get_index(hiby_floor) + 1);
+
+	// The play mode, the gauge that stands in for it on a book, and the heart
+	// go to the band over the sleeve's foot, where hiby_place_marks() centres
+	// each on its mark. The ellipsis stays in the head.
+	lv_obj_t *const moved[] = {repeat_btn_obj, speed_btn_obj, fav_btn_obj};
+	for (size_t i = 0; i < sizeof(moved) / sizeof(moved[0]); i++) {
+		if (moved[i]) {
+			lv_obj_set_parent(moved[i], hiby_overlay);
+			lv_obj_set_ignore_layout(moved[i], true);
+		}
+	}
+
+	// The clocks, the bar and the transport come out of the controls block's
+	// flow, each to go on a line of its own (hiby_place_floor()); no stars or
+	// queue position.
+	lv_obj_t *const rows[] = {times_row, progress_slider, controls_row};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		if (rows[i]) {
+			lv_obj_set_ignore_layout(rows[i], true);
+		}
+	}
+	if (times_row && progress_slider) {
+		lv_obj_move_to_index(times_row, lv_obj_get_index(progress_slider)); // the clocks first, the bar under them
+	}
+	// The bar's own track and played part are this arrangement's to draw
+	// (hiby_bar_draw_cb), before the widget puts the knob down.
+	if (progress_slider && !again) {
+		lv_obj_add_event_cb(progress_slider, hiby_bar_draw_cb, LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS, NULL);
+	}
+	if (queue_position_label) {
+		lv_obj_set_hidden(queue_position_label, true);
+	}
+	ratingstrip_set_track(NULL);
+
+	if (play_btn) {
+		lv_obj_set_size(play_btn, 76, 76);
+	}
+	// The times and the bar in from the edges, the block's own spacing off
+	// (the lines are placed, not flowed), and the transport as far apart as
+	// HiBy has it.
+	if (player_menu) {
+		if (!again) {
+			hiby_saved_pad_left = lv_obj_get_style_pad_left(player_menu, LV_PART_MAIN);
+			hiby_saved_pad_right = lv_obj_get_style_pad_right(player_menu, LV_PART_MAIN);
+			hiby_saved_pad_ver = lv_obj_get_style_pad_top(player_menu, LV_PART_MAIN);
+		}
+		lv_obj_set_style_pad_left(player_menu, HIBY_MENU_PAD, 0);
+		lv_obj_set_style_pad_right(player_menu, HIBY_MENU_PAD, 0);
+		lv_obj_set_style_pad_ver(player_menu, 0, 0);
+	}
+	if (controls_row) {
+		if (!again) {
+			hiby_saved_gap = lv_obj_get_style_pad_column(controls_row, LV_PART_MAIN);
+			hiby_saved_row_shift = lv_obj_get_style_translate_y(controls_row, 0);
+		}
+		lv_obj_set_style_pad_column(controls_row, HIBY_TRANSPORT_GAP, 0);
+		lv_obj_set_style_translate_y(controls_row, 0, 0);
+	}
+	hiby_transport_refresh();
+	update_repeat_button();
+	update_fav_button();
+	// Which badges are up, before the sleeve is placed around the USB one.
+	device_state_t state;
+	device_state_get(&state);
+	(void)hiby_badges_update(&state);
+	hiby_place();
+	hiby_paint();
+	hiby_head_on = !hiby_head_wanted; // so the sync below sets every piece
+	hiby_head_sync(false);
+	hiby_washes_sync();
+	// The five stars by the title, for whichever track is playing.
+	if (HIBY_NAMES_BELOW && hiby_strip) {
+		// On the page itself under the bar, which is below the sleeve's panel;
+		// on that panel by the title.
+		lv_obj_set_parent(hiby_strip, HIBY_STARS_AT == HIBY_STARS_UNDER_BAR ? player_screen : studio_box);
+		lv_obj_move_foreground(hiby_strip);
+		update_queue_position();
+		hiby_place_names(hiby_foot());
+	}
+}
+
+static void hiby_take_back(void) {
+	if (!hiby_up) {
+		return;
+	}
+	hiby_up = false;
+
+	hiby_head_reset();
+	back_btn_player_chevron_down(false);
+	if (song_artist_label) {
+		lv_obj_remove_local_style_prop(song_artist_label, LV_STYLE_TEXT_OPA, 0);
+		lv_obj_set_width(song_artist_label, lv_pct(100)); // as wide as its column again
+	}
+	if (HIBY_NAMES_BELOW && studio_text_col && studio_head) {
+		lv_obj_set_parent(studio_text_col, studio_head);
+		lv_obj_set_width(studio_text_col, hiby_saved_col_w);
+		lv_obj_set_style_pad_row(studio_text_col, hiby_saved_col_gap, 0); // HiBy's spacing was set by hiby_place_names()
+		lv_obj_set_flex_align(studio_text_col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_set_style_text_align(studio_text_col, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_align(studio_text_col, LV_ALIGN_CENTER, 0, 0);
+	}
+	lv_obj_remove_local_style_prop(player_screen, LV_STYLE_BG_COLOR, 0);
+	lv_image_set_inner_align(studio_cover, LV_IMAGE_ALIGN_STRETCH); // Studio's own
+	lv_obj_set_hidden(hiby_overlay, true);
+	lv_obj_set_hidden(hiby_fade, true);
+	lv_obj_set_hidden(hiby_top_fade, true);
+	lv_obj_set_hidden(hiby_floor, true);
+	// The stars back under the bar, between the clocks, where the others keep them.
+	if (hiby_strip && times_row) {
+		lv_obj_set_parent(hiby_strip, times_row);
+		lv_obj_align(hiby_strip, LV_ALIGN_CENTER, 0, 0);
+	}
+	if (studio_bg) { // back to the whole screen, as Studio has it
+		lv_obj_set_size(studio_bg, lv_obj_get_width(player_screen), lv_obj_get_height(player_screen));
+		lv_obj_set_pos(studio_bg, 0, 0);
+	}
+	lv_obj_set_hidden(hiby_glow, true);
+	lv_obj_set_hidden(studio_quality, false);
+	// The USB sound card's name is this arrangement's, and so is the room the
+	// sleeve makes for it.
+	if (hiby_dac_row) {
+		lv_obj_set_hidden(hiby_dac_row, true);
+	}
+	hiby_dac_up = false;
+
+	// The play mode and its stand-in go back to the transport row's left, the
+	// heart to its right, where Studio keeps them; whichever arrangement comes
+	// next then takes the heart to its own place.
+	lv_obj_t *const left[] = {repeat_btn_obj, speed_btn_obj};
+	for (size_t i = 0; i < sizeof(left) / sizeof(left[0]); i++) {
+		if (left[i] && controls_row) {
+			lv_obj_set_parent(left[i], controls_row);
+			lv_obj_set_ignore_layout(left[i], true);
+			lv_obj_align(left[i], LV_ALIGN_LEFT_MID, 0, 0);
+		}
+	}
+	if (fav_btn_obj && controls_row) {
+		lv_obj_set_parent(fav_btn_obj, controls_row);
+		lv_obj_align(fav_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
+	}
+
+	// The three rows back into the block's flow, the clocks under the bar.
+	lv_obj_t *const rows[] = {times_row, progress_slider, controls_row};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		if (rows[i]) {
+			lv_obj_set_ignore_layout(rows[i], false);
+		}
+	}
+	if (times_row && progress_slider) {
+		// HiBy's order is the clocks, then the bar: the bar goes back above
+		// them. Not the clocks to the bar's index + 1: moving an object later
+		// in the list counts the slot it leaves, and that put the clocks one
+		// further down, under the buttons.
+		lv_obj_move_to_index(progress_slider, lv_obj_get_index(times_row));
+	}
+	if (play_btn) {
+		lv_obj_set_size(play_btn, 84, 84);
+	}
+	if (player_menu) {
+		lv_obj_set_style_pad_left(player_menu, hiby_saved_pad_left, 0);
+		lv_obj_set_style_pad_right(player_menu, hiby_saved_pad_right, 0);
+		lv_obj_set_style_pad_ver(player_menu, hiby_saved_pad_ver, 0);
+	}
+	if (controls_row) {
+		lv_obj_set_style_pad_column(controls_row, hiby_saved_gap, 0);
+		lv_obj_set_style_translate_y(controls_row, hiby_saved_row_shift, 0);
+	}
+	if (more_btn_icon) {
+		lv_obj_set_style_image_recolor(more_btn_icon, lv_color_make(150, 150, 150), 0);
+	}
+	// The sizes the page was built with. The colours come back with the
+	// refresh that follows (apply_layout -> paint_alt_tint).
+	if (song_title_label && hiby_saved_title_font) {
+		lv_obj_set_style_text_font(song_title_label, hiby_saved_title_font, 0);
+	}
+	if (song_artist_label && hiby_saved_artist_font) {
+		lv_obj_set_style_text_font(song_artist_label, hiby_saved_artist_font, 0);
+		lv_obj_set_style_text_letter_space(song_artist_label, hiby_saved_artist_space, 0);
+	}
+	lv_obj_t *const clocks[] = {elapsed_label, remaining_label};
+	for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
+		if (clocks[i] && hiby_saved_clock_font) {
+			lv_obj_set_style_text_font(clocks[i], hiby_saved_clock_font, 0);
+			lv_obj_set_style_text_letter_space(clocks[i], hiby_saved_clock_space, 0);
+		}
+	}
+	if (progress_slider) {
+		lv_obj_remove_event_cb(progress_slider, hiby_bar_draw_cb); // the widget draws its own bar again
+		lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_BG_OPA, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_30, LV_PART_MAIN);
+		lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_HEIGHT, 0);
+		lv_obj_set_height(progress_slider, PROGRESS_TRACK_HEIGHT);
+		lv_obj_set_style_bg_color(progress_slider, theme()->accent, LV_PART_KNOB);
+		lv_obj_set_style_border_width(progress_slider, PROGRESS_KNOB_RING, LV_PART_KNOB);
+		lv_obj_set_style_pad_all(progress_slider, PROGRESS_KNOB_GROW, LV_PART_KNOB);
+	}
+	// The stars, the queue position and the glyphs come back with the
+	// refresh that follows (apply_layout -> paint_alt_tint, update_queue_position).
+	bool was = layout_hiby_now;
+	layout_hiby_now = false;
+	hiby_transport_refresh();
+	update_repeat_button();
+	layout_hiby_now = was;
+}
+
+// Which badges are up (the HIBY_BADGE_ list): HiBy's rule for each of its own,
+// followed with what this player has in its place. Asked at every change of
+// the format and again at every poll, since the output, the effects and the
+// link can each change under a track that does not.
+//
+// True when the sleeve's top has moved -- the name of the USB sound card came
+// or went -- and the arrangement has to be placed again.
+static bool hiby_badges_update(const device_state_t *state) {
+	if (!hiby_badges || !state) {
+		return false;
+	}
+	bool up[HIBY_BADGE_COUNT] = {false};
+
+	// DSD goes to the DAC untouched, over DoP: no effect can be in its way.
+	bool dsd = !state->live && audio_get_dsd_multiple() > 0;
+	up[HIBY_BADGE_DSD] = dsd;
+	up[HIBY_BADGE_LINK] = sonixlink_is_connected();
+	up[HIBY_BADGE_USB] = usbaudio_active();
+
+	// HiBy's own codec badges are UAT and LHDC (HWA); for the others, which it
+	// leaves unbadged, the codec's name in a pill of the same shape.
+	char codec[BT_CODEC_MAX] = "";
+	if (audio_output_is_bluetooth()) {
+		bluetooth_get_codecs(NULL, 0, codec, sizeof(codec));
+	}
+	up[HIBY_BADGE_CODEC] = codec[0] != '\0';
+
+	// What stands in the signal's way. DSD never goes through it, and
+	// bit-perfect takes every effect back out of the chain -- over Bluetooth
+	// the chain still runs.
+	bool bitperfect = audio_get_bit_perfect() && !audio_output_is_bluetooth();
+	up[HIBY_BADGE_DSP] = !dsd && !bitperfect && (eq_get_enabled() || peq_get_enabled() || mseb_get_enabled() || soundfield_get_enabled() || balance_get_enabled() || mono_get_enabled() || crossfeed_get_enabled() || replaygain_active());
+
+	// Hi-Res as Qobuz ("Hi-Res"), Tidal ("Max") and Amazon ("Ultra HD") all
+	// draw the line: lossless with more bits than a CD's, at any rate. A higher
+	// rate alone, at 16 bits, is not.
+	bool hires = false;
+	if (!dsd && !state->live && state->stream_sample_rate > 0 && state->current_file[0] && !audio_stream_is_lossy()) {
+		hires = audio_get_stream_bits() > 16;
+	}
+	up[HIBY_BADGE_HIRES] = hires;
+
+	bool any = false;
+	for (int i = 0; i < HIBY_BADGE_COUNT; i++) {
+		any = any || up[i];
+		if (hiby_badge[i]) {
+			lv_obj_set_hidden(hiby_badge[i], !up[i]);
+		}
+	}
+#ifdef HIBY_ASSETS
+	if (hiby_codec_logo) {
+		const lv_image_dsc_t *logo = NULL;
+		if (strcasecmp(codec, "UAT") == 0) {
+			logo = &icon_hiby_badge_uat;
+		} else if (strcasecmp(codec, "LHDC") == 0 || strcasecmp(codec, "HWA") == 0) {
+			logo = &icon_hiby_badge_hwa;
+		}
+		if (logo) {
+			lv_image_set_src(hiby_codec_logo, logo);
+		}
+		lv_obj_set_hidden(hiby_codec_logo, !logo);
+		if (logo) {
+			lv_obj_set_hidden(hiby_badge[HIBY_BADGE_CODEC], true); // the word gives way to it
+		}
+	}
+#endif
+	if (up[HIBY_BADGE_CODEC] && hiby_badge[HIBY_BADGE_CODEC] && strcmp(lv_label_get_text(hiby_badge[HIBY_BADGE_CODEC]), codec) != 0) {
+		lv_label_set_text(hiby_badge[HIBY_BADGE_CODEC], codec);
+	}
+	lv_obj_set_hidden(hiby_badges, !any);
+
+	// In the head, the name of the sound card on the USB port.
+	char card[64] = "";
+	if (usbaudio_active()) {
+		usbaudio_card_name(card, sizeof(card));
+	}
+	bool dac = card[0] != '\0';
+	if (hiby_dac_name && strcmp(lv_label_get_text(hiby_dac_name), card) != 0) {
+		lv_label_set_text(hiby_dac_name, card);
+	}
+	if (hiby_dac_row) {
+		lv_obj_set_hidden(hiby_dac_row, !dac || !hiby_up);
+	}
+	bool moved = dac != hiby_dac_up;
+	hiby_dac_up = dac;
+	return moved;
+}
+
+// The format's figures as HiBy says them -- the rate, the depth and the bitrate
+// -- between two bars, under the badges.
+static void hiby_format_update(const device_state_t *state) {
+	if (!hiby_overlay || !hiby_detail[0]) {
+		return;
+	}
+	char rate[24] = "", depth[12] = "", bitrate[24] = "";
+	int dsd = audio_get_dsd_multiple();
+	if (state->live) {
+		radio_now_t now;
+		radio_get_now(&now);
+		if (now.sample_rate > 0 && now.bits > 0) {
+			snprintf(rate, sizeof(rate), "%g KHz", now.sample_rate / 1000.0);
+			snprintf(depth, sizeof(depth), "%dbits", now.bits);
+			if (now.bitrate > 0) {
+				snprintf(bitrate, sizeof(bitrate), "%d Kbps", now.bitrate);
+			}
+		} else if (now.bitrate > 0) {
+			snprintf(bitrate, sizeof(bitrate), "%d Kbps", now.bitrate);
+		}
+	} else if (state->stream_sample_rate > 0 && state->current_file[0]) {
+		snprintf(rate, sizeof(rate), "%g KHz", state->stream_sample_rate / 1000.0);
+		if (dsd > 0) {
+			// As HiBy counts it: a DSD64 stream is 64 times 44.1 kHz at one bit,
+			// its rate is read at twice that (5644.8 KHz) and its bitrate is
+			// twice that again. (The DoP rate the DAC is sent is 176.4 kHz.)
+			double khz = dsd * 88.2;
+			snprintf(rate, sizeof(rate), "%.1f KHz", khz);
+			snprintf(depth, sizeof(depth), "1bits");
+			snprintf(bitrate, sizeof(bitrate), "%.1f Kbps", khz * 2);
+		} else {
+			int kbps = audio_get_stream_bitrate_kbps();
+			struct stat st;
+			if (kbps <= 0 && state->progress_total_secs > 0.5 && !qobuzcache_owns(state->current_file) && !tidalcache_owns(state->current_file) && !subsoniccache_owns(state->current_file) && stat(state->current_file, &st) == 0 && st.st_size > 0) {
+				kbps = (int)((double)st.st_size * 8.0 / state->progress_total_secs / 1000.0 + 0.5);
+			}
+			long server_size = 0;
+			int server_kbps = 0;
+			if (kbps <= 0 && navidromepage_track_file(state->current_file, &server_size, &server_kbps)) {
+				kbps = server_kbps; // a streamed track: as the server reports its file
+			}
+			if (audio_stream_is_lossy()) {
+				if (kbps > 0) {
+					snprintf(bitrate, sizeof(bitrate), "%d Kbps", kbps);
+				}
+			} else {
+				int bits = audio_get_stream_bits();
+				snprintf(depth, sizeof(depth), "%dbits", bits > 0 ? bits : 16);
+				if (kbps > 0) {
+					snprintf(bitrate, sizeof(bitrate), "%d Kbps", kbps);
+				}
+			}
+		}
+	}
+	lv_label_set_text(hiby_detail[0], rate);
+	lv_label_set_text(hiby_detail[1], depth);
+	lv_label_set_text(hiby_detail[2], bitrate);
+	hiby_place_detail();
+	if (hiby_badges_update(state) && hiby_up) {
+		hiby_place(); // the USB sound card's name came or went
+	}
+}
+
+// A vertical wash of `color`, from `top_opa` to `bottom_opa`, hidden, on `parent`.
+static lv_obj_t *hiby_wash(lv_obj_t *parent, lv_color_t color, lv_opa_t top_opa, lv_opa_t bottom_opa) {
+	lv_obj_t *wash = lv_obj_create(parent);
+	lv_obj_remove_style_all(wash);
+	lv_obj_set_style_bg_color(wash, color, 0);
+	lv_obj_set_style_bg_grad_color(wash, color, 0);
+	lv_obj_set_style_bg_grad_dir(wash, LV_GRAD_DIR_VER, 0);
+	lv_obj_set_style_bg_main_opa(wash, top_opa, 0);
+	lv_obj_set_style_bg_grad_opa(wash, bottom_opa, 0);
+	lv_obj_set_style_bg_opa(wash, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(wash, false);
+	lv_obj_set_clickable(wash, false);
+	lv_obj_set_hidden(wash, true);
+	return wash;
+}
+
+// One of HiBy's badges drawn, for the ones its player has no bitmap of: its
+// name in a hairline outline of the shape and size of its own, on `parent`.
+// (Its own is a one-pixel line at three times this screen's density: two faint
+// columns once it is scaled down, which is what the border here is.)
+static lv_obj_t *hiby_pill(lv_obj_t *parent, const char *name) {
+	lv_obj_t *pill = lv_label_create(parent);
+	lv_label_set_text(pill, name);
+	lv_obj_set_style_text_font(pill, &font_hiby_16_medium, 0); // the figures' face, at the bitmaps' letter size
+	lv_obj_set_style_text_letter_space(pill, 1, 0);
+	lv_obj_set_style_text_color(pill, lv_color_white(), 0);
+	lv_obj_set_style_border_color(pill, lv_color_white(), 0);
+	lv_obj_set_style_border_width(pill, 2, 0);
+	lv_obj_set_style_border_opa(pill, LV_OPA_40, 0);
+	lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_pad_hor(pill, 8, 0);
+	return pill;
+}
+
+// The pieces this arrangement adds, built hidden on Studio's panel.
+static void hiby_build(void) {
+	// Three washes, as HiBy's page has them: the foot of the sleeve darkening
+	// into the page, the blurred sleeve below it darker still until it is
+	// nearly black at the bottom, and above it, behind the title, the blur a
+	// little lighter.
+	hiby_fade = hiby_wash(studio_box, lv_color_black(), LV_OPA_TRANSP, HIBY_FOOT_OPA);
+	// A light darkening under the status bar while it is up, so its marks
+	// read over a bright sleeve; the icons under it are up without it.
+	hiby_top_fade = hiby_wash(studio_box, lv_color_black(), HIBY_BAR_FADE_OPA, LV_OPA_TRANSP);
+	hiby_floor = hiby_wash(player_screen, lv_color_black(), LV_OPA_TRANSP, LV_OPA_TRANSP); // unused: the background is dark enough
+	hiby_glow = hiby_wash(player_screen, lv_color_white(), 26, 10);
+
+	// The buttons and the format, over the darkest part of the sleeve. Nothing
+	// of the band's own takes a press: the sleeve under it is the surface the
+	// player is pushed shut by and the words are pulled in from.
+	hiby_overlay = lv_obj_create(studio_box);
+	lv_obj_remove_style_all(hiby_overlay);
+	lv_obj_set_scrollable(hiby_overlay, false);
+	lv_obj_set_clickable(hiby_overlay, false);
+	lv_obj_set_hidden(hiby_overlay, true);
+
+	lv_obj_t *const *const slots[] = {&hiby_style_btn, &hiby_queue_btn};
+	const lv_image_dsc_t *const marks[] = {&icon_hiby_playbar_style, &icon_hiby_queue};
+	lv_event_cb_t const cbs[] = {hiby_style_cb, hiby_queue_cb};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *btn = lv_btn_create(hiby_overlay);
+		lv_obj_remove_style_all(btn);
+		lv_obj_set_size(btn, HIBY_BTN, HIBY_BTN); // centred on its mark by hiby_place_marks()
+		lv_obj_set_ext_click_area(btn, 8);
+		lv_obj_add_event_cb(btn, cbs[i], LV_EVENT_CLICKED, NULL);
+		lv_obj_t *img = lv_image_create(btn);
+		lv_image_set_src(img, marks[i]);
+		lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+		lv_obj_center(img);
+		*(lv_obj_t **)slots[i] = btn;
+	}
+
+	// The page dots, one for the sleeve and one for the words swiped in over
+	// it, centred, the page on show the brighter (hiby_dots_sync()).
+	for (int i = 0; i < 2; i++) {
+		hiby_dots[i] = lv_obj_create(hiby_overlay);
+		lv_obj_remove_style_all(hiby_dots[i]);
+		lv_obj_set_clickable(hiby_dots[i], false);
+		lv_obj_set_size(hiby_dots[i], HIBY_DOT_D, HIBY_DOT_D);
+		lv_obj_set_style_radius(hiby_dots[i], LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(hiby_dots[i], lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(hiby_dots[i], i == 0 ? LV_OPA_COVER : HIBY_DOT_DIM, 0);
+		lv_obj_align(hiby_dots[i], LV_ALIGN_TOP_MID, (2 * i - 1) * HIBY_DOT_STEP / 2, HIBY_OVERLAY_H - HIBY_DOT_UP - HIBY_DOT_D / 2);
+	}
+	hiby_dots_sync(); // up only on a track with words
+
+	// The badges, in a row where HiBy has its one: under the page dot, centred
+	// over the figures. Each is HiBy's own bitmap where it has one (and this
+	// build has it) and otherwise hiby_pill(). All start hidden:
+	// hiby_badges_update() says which are up.
+	hiby_badges = lv_obj_create(hiby_overlay);
+	lv_obj_remove_style_all(hiby_badges);
+	lv_obj_set_scrollable(hiby_badges, false);
+	lv_obj_set_clickable(hiby_badges, false);
+	// As tall as its tallest badge, never less than HiBy's bitmaps: a drawn
+	// pill is its line of text and its outline, and with large text that is
+	// taller than the bitmaps -- a row of their height cut its top and bottom
+	// edges off. Placed by its middle (below), so it grows evenly both ways.
+	lv_obj_set_size(hiby_badges, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_min_height(hiby_badges, HIBY_BADGE_IMG_H, 0);
+	lv_obj_set_flex_flow(hiby_badges, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(hiby_badges, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(hiby_badges, HIBY_BADGE_GAP, 0);
+	lv_obj_align(hiby_badges, LV_ALIGN_CENTER, -HIBY_NUDGE, HIBY_OVERLAY_H / 2 - HIBY_BADGE_UP);
+	lv_obj_set_hidden(hiby_badges, true);
+	static const char *const names[HIBY_BADGE_COUNT] = {"DSD", "HiBy Link", "USB", "", "DSP", "Hi-Res"};
+#ifdef HIBY_ASSETS
+	static const lv_image_dsc_t *const own[HIBY_BADGE_COUNT] = {&icon_hiby_badge_dsd, &icon_hiby_badge_hibylink, &icon_hiby_badge_usb, NULL, NULL, NULL};
+#endif
+	for (int i = 0; i < HIBY_BADGE_COUNT; i++) {
+		// HiBy's player has no Hi-Res mark: this one is the boxed "HR" a Sony
+		// Walkman shows beside the format, in its gold.
+		if (i == HIBY_BADGE_HIRES) {
+			hiby_badge[i] = lv_image_create(hiby_badges);
+			lv_image_set_src(hiby_badge[i], &icon_hiby_hr);
+			lv_obj_set_style_image_recolor(hiby_badge[i], lv_color_hex(HIBY_HR_GOLD), 0);
+			lv_obj_set_style_image_recolor_opa(hiby_badge[i], LV_OPA_COVER, 0);
+			continue;
+		}
+#ifdef HIBY_ASSETS
+		if (own[i]) {
+			hiby_badge[i] = lv_image_create(hiby_badges);
+			lv_image_set_src(hiby_badge[i], own[i]);
+			continue;
+		}
+#endif
+		hiby_badge[i] = hiby_pill(hiby_badges, names[i]);
+	}
+#ifdef HIBY_ASSETS
+	// UAT and HWA have a bitmap of their own; it stands in for the codec's word,
+	// in the codec's place in the row.
+	hiby_codec_logo = lv_image_create(hiby_badges);
+	lv_image_set_src(hiby_codec_logo, &icon_hiby_badge_uat);
+	lv_obj_move_to_index(hiby_codec_logo, HIBY_BADGE_CODEC + 1);
+	lv_obj_set_hidden(hiby_codec_logo, true);
+#endif
+
+	// In the head, the name of the sound card on the USB port, HiBy's settings
+	// glyph before it as it has it. Hidden until there is one.
+	hiby_dac_row = lv_obj_create(studio_box);
+	lv_obj_remove_style_all(hiby_dac_row);
+	lv_obj_set_scrollable(hiby_dac_row, false);
+	lv_obj_set_clickable(hiby_dac_row, false);
+	lv_obj_set_ignore_layout(hiby_dac_row, true);
+	lv_obj_set_size(hiby_dac_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(hiby_dac_row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(hiby_dac_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(hiby_dac_row, HIBY_BADGE_GAP, 0);
+#ifdef HIBY_ASSETS
+	lv_obj_t *gear = lv_image_create(hiby_dac_row);
+	lv_image_set_src(gear, &icon_hiby_usb_settings);
+#endif
+	hiby_dac_name = lv_label_create(hiby_dac_row);
+	lv_label_set_text(hiby_dac_name, "");
+	lv_obj_set_style_text_font(hiby_dac_name, &font_hiby_18, 0);
+	lv_obj_set_style_text_color(hiby_dac_name, lv_color_make(166, 166, 166), 0);
+	lv_obj_set_style_text_opa(hiby_dac_name, LV_OPA_80, 0);
+	lv_obj_set_hidden(hiby_dac_row, true);
+
+	// Its figures under it, on the sleeve's last line, with a bar between each
+	// two of them.
+	for (int i = 0; i < 3; i++) {
+		hiby_detail[i] = lv_label_create(hiby_overlay);
+		lv_label_set_text(hiby_detail[i], "");
+		lv_obj_set_style_text_font(hiby_detail[i], &font_hiby_17_medium, 0);
+		lv_obj_set_style_text_color(hiby_detail[i], lv_color_white(), 0);
+	}
+	for (int i = 0; i < 2; i++) {
+		hiby_rule[i] = lv_obj_create(hiby_overlay);
+		lv_obj_remove_style_all(hiby_rule[i]);
+		lv_obj_set_clickable(hiby_rule[i], false);
+		lv_obj_set_size(hiby_rule[i], 1, HIBY_RULE_H);
+		lv_obj_set_style_bg_color(hiby_rule[i], lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(hiby_rule[i], LV_OPA_COVER, 0);
+	}
+}
+
 static void studio_take_back(void) {
 	if (!studio_box) {
 		return;
 	}
+	hiby_take_back();
 	lv_obj_set_hidden(studio_box, true);
 	if (studio_bg) {
 		lv_obj_set_hidden(studio_bg, true);
@@ -3066,6 +4420,9 @@ static void studio_put(void) {
 	}
 	studio_place();
 	studio_refresh_cover();
+	if (layout_hiby_now) {
+		hiby_put();
+	}
 }
 
 // Moves the pieces between the two arrangements.
@@ -3207,14 +4564,16 @@ static void update_layout(const device_state_t *state) {
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && playing_lyrics_track(state);
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
+	bool hiby = layout_choice == PLAYER_LAYOUT_HIBY;
+	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO || hiby; // HiBy is Studio's machinery
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
 
-	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
-		alt_title_pill) {
+	if (studio == layout_studio_now && hiby == layout_hiby_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed && alt_title_pill) {
 		return;
 	}
+	bool hiby_changed = hiby != layout_hiby_now;
+	layout_hiby_now = hiby;
 	layout_studio_now = studio;
 	layout_alt_now = alt;
 	layout_wave_now = wave;
@@ -3229,12 +4588,15 @@ static void update_layout(const device_state_t *state) {
 	}
 	apply_layout();
 	lyrics_request(state);
+	if (hiby_changed) {
+		bar_always_apply(bar_always_set || hiby);
+	}
 
 	// The blurred copy is made at the shape of whatever shows it, so moving in
 	// or out of Studio means the one on hand is the wrong shape and the picture
 	// is asked for again. Only on a change of arrangement, which is a setting
 	// the user has just touched.
-	if (studio != backdrop_is_studio && cover_shown_path[0]) {
+	if ((studio != backdrop_is_studio || hiby_changed) && cover_shown_path[0]) {
 		reload_cover(cover_shown_path);
 	}
 }
@@ -3472,6 +4834,8 @@ static void reload_cover(const char *filepath) {
 	if (filepath && filepath[0]) {
 		backdrop_is_studio = layout_studio_now;
 		cover_set_backdrop_upright(backdrop_is_studio);
+		// HiBy's: its screen's shape, its blur and its darkness (hiby_place()).
+		cover_set_backdrop_look(layout_hiby_now ? HIBY_BG_BLUR : 0, layout_hiby_now ? HIBY_BG_PCT : 0);
 
 		// The sleeve is asked for at the size the arrangement in force will
 		// draw it. A picture that does not match its widget is resampled by
@@ -3482,8 +4846,7 @@ static void reload_cover(const char *filepath) {
 		// being spent again and again on an answer that never changes.
 		int cover_w, cover_h;
 		cover_request_size(&cover_w, &cover_h);
-		coverloader_request_player(filepath, cover_w, cover_h, backdrop_w,
-								   backdrop_is_studio ? backdrop_studio_h : backdrop_h);
+		coverloader_request_player(filepath, cover_w, cover_h, backdrop_w, layout_hiby_now ? HIBY_SCREEN_H : backdrop_is_studio ? backdrop_studio_h : backdrop_h);
 		cover_request_outstanding = true;
 
 		// The collector rides on the progress timer too; make sure it is
@@ -3997,11 +5360,11 @@ static void update_fav_button(void) {
 	// A heart rather than Sonix's star (our change): the star is the rating's
 	// now, and a favourite is a heart, red when it is one.
 	if (starred) {
-		lv_image_set_src(fav_btn_icon, &icon_heart_solid);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(0xFF, 0x3B, 0x5C), 0);
+		lv_image_set_src(fav_btn_icon, layout_hiby_now ? &icon_hiby_heart_solid : &icon_heart_solid);
+		lv_obj_set_style_image_recolor(fav_btn_icon, layout_hiby_now ? lv_color_hex(HIBY_RED) : lv_color_make(0xFF, 0x3B, 0x5C), 0);
 	} else {
-		lv_image_set_src(fav_btn_icon, &icon_heart_line);
-		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
+		lv_image_set_src(fav_btn_icon, layout_hiby_now ? &icon_hiby_heart : &icon_heart_line);
+		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : layout_hiby_now ? lv_color_white() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
 }
@@ -4232,6 +5595,9 @@ static void update_format_label_raw(const device_state_t *state) {
 
 static void update_format_label(const device_state_t *state) {
 	update_format_label_raw(state);
+	if (layout_hiby_now) {
+		hiby_format_update(state);
+	}
 	if (format_label) {
 		snprintf(format_raw, sizeof(format_raw), "%s", lv_label_get_text(format_label));
 		compose_format_line();
@@ -4333,6 +5699,12 @@ static void update_repeat_button(void) {
 		break;
 	}
 
+	if (layout_hiby_now) {
+		// HiBy's glyphs, white: the glyph alone says which mode. It has no
+		// separate one for shuffle repeated, so the drawn one stays for that.
+		color = lv_color_white();
+		icon = icon == &icon_repeat_one ? &icon_hiby_playmode_loop_single : icon == &icon_repeat_all ? &icon_hiby_playmode_loop_all : icon == &icon_shuffle ? &icon_hiby_playmode_random : icon == &icon_shuffle_repeat ? &icon_hiby_shuffle_repeat : &icon_hiby_playmode_order;
+	}
 	lv_image_set_src(repeat_btn_icon, icon);
 	lv_obj_set_style_image_recolor(repeat_btn_icon, color, 0);
 	lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
@@ -5028,27 +6400,163 @@ static void sheet_move_to(int x, bool animate) {
 
 bool player_sheet_is_open(void) { return sheet_open; }
 
+// ---------------------------------------------------------------------------
+// Down into the mini player and up out of it
+//
+// A translation of the whole sheet rather than a move: nothing is laid out
+// again on the way, so every frame is only the picture moving.
+// ---------------------------------------------------------------------------
+
+#define SHEET_MINIMIZE_MS 280
+#define SHEET_EXPAND_MS 300
+// The bar takes over from the shrinking player this far into the slide (of
+// 100): the player's top is nearly at the bar by then.
+#define SHEET_HANDOVER_PCT 70
+
+static bool sheet_vmoving;
+
+bool player_sheet_moving(void) { return sheet_vmoving; }
+
+static void sheet_anim_y_cb(void *obj, int32_t value) { lv_obj_set_style_translate_y((lv_obj_t *)obj, value, 0); }
+
+static void sheet_handover_cb(lv_timer_t *t) {
+	lv_timer_delete(t);
+	miniplayer_sync(); // the bar fades in where the player's top is arriving
+}
+
+// The sheet fades as its top reaches the bar, so that what is left of it turns
+// into the bar instead of sliding away under it.
+static void sheet_anim_down_cb(void *obj, int32_t value) {
+	sheet_anim_y_cb(obj, value);
+	int32_t dock = miniplayer_dock_top();
+	int32_t fade_from = dock * SHEET_HANDOVER_PCT / 100;
+	lv_opa_t opa = value <= fade_from ? LV_OPA_COVER : (lv_opa_t)(LV_OPA_COVER * (dock - value) / (dock - fade_from));
+	lv_obj_set_style_opa((lv_obj_t *)obj, opa, 0);
+}
+
+static void sheet_minimized_cb(lv_anim_t *a) {
+	(void)a;
+	sheet_vmoving = false;
+	if (!sheet_open) {
+		lv_obj_set_hidden(player_screen, true);
+		lv_obj_set_x(player_screen, sheet_width);
+	}
+	lv_obj_remove_local_style_prop(player_screen, LV_STYLE_TRANSLATE_Y, 0);
+	lv_obj_remove_local_style_prop(player_screen, LV_STYLE_OPA, 0);
+	back_btn_player_slide(0, LV_OPA_COVER); // the page's own chevron, now the player is out of its way
+}
+
+void player_sheet_minimize(void) {
+	if (!sheet_open) {
+		return;
+	}
+	// Closed at once, so that the page underneath, its status bar and its
+	// chevron are what the player slides off; the sheet itself is put back on
+	// screen to make the slide.
+	player_sheet_close(false);
+	lv_obj_set_x(player_screen, 0);
+	lv_obj_set_hidden(player_screen, false);
+	back_btn_player_slide(0, LV_OPA_TRANSP); // not over the player while it is still in the way
+	sheet_vmoving = true;
+	lv_timer_t *t = lv_timer_create(sheet_handover_cb, SHEET_MINIMIZE_MS * SHEET_HANDOVER_PCT / 100, NULL);
+	lv_timer_set_repeat_count(t, 1);
+
+	// Down only as far as the bar: its top edge comes to rest where the bar's
+	// is, fading into it on the way.
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, player_screen);
+	lv_anim_set_exec_cb(&a, sheet_anim_down_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_translate_y(player_screen, 0), miniplayer_dock_top());
+	lv_anim_set_duration(&a, SHEET_MINIMIZE_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+	lv_anim_set_completed_cb(&a, sheet_minimized_cb);
+	lv_anim_start(&a);
+}
+
+// Coming up, the chevron (which lives on the top layer, not on the sheet)
+// rides up with it.
+static void sheet_anim_up_cb(void *obj, int32_t value) {
+	sheet_anim_y_cb(obj, value);
+	int32_t dock = miniplayer_dock_top();
+	int32_t solid_at = dock * SHEET_HANDOVER_PCT / 100;
+	lv_opa_t opa = value <= solid_at ? LV_OPA_COVER : (lv_opa_t)(LV_OPA_COVER * (dock - value) / (dock - solid_at));
+	lv_obj_set_style_opa((lv_obj_t *)obj, opa < 40 ? 40 : opa, 0);
+	back_btn_player_slide(value, opa);
+}
+
+static void sheet_expanded_cb(lv_anim_t *a) {
+	(void)a;
+	sheet_vmoving = false;
+	lv_obj_remove_local_style_prop(player_screen, LV_STYLE_TRANSLATE_Y, 0);
+	lv_obj_remove_local_style_prop(player_screen, LV_STYLE_OPA, 0);
+	back_btn_player_slide(0, LV_OPA_COVER);
+}
+
+void player_sheet_expand(void) {
+	if (sheet_open || btreceiver_is_active()) {
+		return;
+	}
+	// From wherever a slide down had got to, or from below the screen.
+	bool was_moving = lv_anim_get(player_screen, sheet_anim_down_cb) != NULL || lv_anim_get(player_screen, sheet_anim_up_cb) != NULL;
+	lv_anim_delete(player_screen, sheet_anim_down_cb);
+	lv_anim_delete(player_screen, sheet_anim_up_cb);
+	// Up out of the bar: from where its top edge is (or wherever a slide down
+	// had got to), growing out of it as it fades in.
+	int32_t from = was_moving ? lv_obj_get_style_translate_y(player_screen, 0) : miniplayer_dock_top();
+	player_refresh_now_playing();
+	lv_obj_set_style_translate_y(player_screen, from, 0);
+	player_sheet_open(false);
+	back_btn_player_slide(from, LV_OPA_COVER);
+	sheet_vmoving = true;
+
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, player_screen);
+	lv_anim_set_exec_cb(&a, sheet_anim_up_cb);
+	lv_anim_set_values(&a, from, 0);
+	lv_anim_set_duration(&a, SHEET_EXPAND_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, sheet_expanded_cb);
+	lv_anim_start(&a);
+}
+
 bool player_sheet_drag_active(void) { return drag_committed; }
 
 // The status bar over the open player, when it stays up there: blurring the
-// cover under it, on nothing in Studio -- the blurred picture behind
+// cover under it, on nothing in Studio and in HiBy -- the blurred picture behind
 // everything is already there -- and in the page's own colours while there is
 // no picture at all, where white would be lost on a light theme.
 static void bar_over_player_update(void) {
 	if (!sheet_open || !bar_always) {
 		return;
 	}
+	if (layout_hiby_now && hiby_up && !hiby_head_on) {
+		// Already the white, see-through one it will be when the tap brings
+		// the head in: hiby_head_sync() only shows it.
+		topbar_set_over_artwork(true, false);
+		topbar_set_hidden(true); // away with HiBy's head until a tap brings it
+		return;
+	}
 	topbar_set_hidden(false);
-	if (!current_cover.pixels) {
+	// HiBy's page is dark whatever the theme, artwork or not, so the bar is
+	// always the white one over it.
+	if (!current_cover.pixels && !layout_hiby_now) {
 		topbar_set_over_artwork(false, false);
 		return;
 	}
-	topbar_set_over_artwork(true, !layout_studio_now);
+	topbar_set_over_artwork(true, !layout_studio_now && !layout_hiby_now);
 }
 
-bool player_statusbar_always(void) { return bar_always; }
+bool player_statusbar_always(void) { return bar_always_set; }
 
+// HiBy's look keeps the status bar up whatever the setting says.
 void player_set_statusbar_always(bool on) {
+	bar_always_set = on;
+	bar_always_apply(on || layout_hiby_now);
+}
+
+static void bar_always_apply(bool on) {
 	if (on == bar_always) {
 		return;
 	}
@@ -5142,6 +6650,7 @@ void player_sheet_close(bool animate) {
 	// it lands here too, and must leave the bar as the page has it (the home
 	// screen hides it while being edited).
 	if (was_open) {
+		topbar_set_slide(0, LV_OPA_COVER); // as HiBy's head may have left it
 		topbar_set_hidden(false);
 	}
 	// The tab does not travel with the page: coming back to a player with a
@@ -5557,6 +7066,7 @@ void player_init(gui_config_t *cfg) {
 	power_slow_in_standby(sleep_timer, 5000);
 
 	lv_obj_t *below_slider_group = lv_obj_create(player_menu);
+	times_row = below_slider_group;
 	below_slider_obj = below_slider_group;
 	lv_obj_set_size(below_slider_group, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(below_slider_group, 0, 0);
@@ -5590,7 +7100,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_align(queue_position_label, LV_ALIGN_CENTER);
 
 	// The track's stars, in the queue position's place (ratingstrip.h).
-	ratingstrip_create(below_slider_group);
+	hiby_strip = ratingstrip_create(below_slider_group);
 
 	// Transport: prev, play/pause, next -- with the repeat toggle parked on
 	// the left, out of the way of the transport controls.
@@ -5887,6 +7397,11 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_flex_align(studio_text_col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_row(studio_text_col, 4, 0);
 	lv_obj_set_style_text_align(studio_text_col, LV_TEXT_ALIGN_CENTER, 0);
+	// What HiBy's arrangement gives back when it is left: taken here, as
+	// built, because by the time it is put up hiby_place() has already
+	// placed the names its own way.
+	hiby_saved_col_w = cover_size - 2 * STUDIO_MARGIN - 2 * 68;
+	hiby_saved_col_gap = 4;
 	lv_obj_set_scrollable(studio_text_col, false);
 	lv_obj_set_clickable(studio_text_col, false);
 
@@ -5928,6 +7443,8 @@ void player_init(gui_config_t *cfg) {
 	// flattens all four into the same grey glyph.
 	studio_quality_icon = lv_image_create(studio_quality);
 
+	hiby_build(); // HiBy's pieces, on Studio's panel
+
 	lyrics_build();
 
 	// Last, so it is above the artwork: an invisible strip exactly where the
@@ -5955,9 +7472,7 @@ void player_init(gui_config_t *cfg) {
 	// Whichever arrangement was left selected, now that every widget it moves
 	// exists.
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
-	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
-					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
-																: PLAYER_LAYOUT_STANDARD;
+	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE) ? PLAYER_LAYOUT_ALTERNATIVE : (saved == (int)PLAYER_LAYOUT_STUDIO) ? PLAYER_LAYOUT_STUDIO : (saved == (int)PLAYER_LAYOUT_HIBY) ? PLAYER_LAYOUT_HIBY : PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;

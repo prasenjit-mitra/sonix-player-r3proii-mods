@@ -55,6 +55,37 @@
 // Below this the fill turns red instead of green.
 #define BATTERY_LOW_PERCENT 15
 
+// With HiBy's asset pack in the build (icons.h, hiby_assets.h) the bar takes
+// the R6 Pro II's look: its text in Roboto, narrow and semibold as HiBy's
+// photograph shows it, Android's speaker, Android 12's Wi-Fi fan, headset and
+// Bluetooth marks, and the upright battery, filled from the bottom in the
+// bar's ink. At Sonix's own size, though, not the photograph's: the R6 Pro
+// II's 14 sp is meant for a 5" screen and came out too small to read on this
+// 3.3" one. Its text is the 24 px Sonix's bar has, and its marks are a
+// third larger with it.
+#ifdef HIBY_ASSETS
+#define SB_FONT (&font_hiby_24_status)
+#define SB_FONT_PX 24
+#define SB_SUFFIX_FONT (&font_hiby_14)
+#define SB_SUFFIX_PX 14
+#define SB_GAP 8
+#define SB_HEADSET_ICON (&icon_hiby_sb_headset)
+#define SB_WIFI_FULL (&icon_hiby_sb_wifi_4)
+#define SB_BLUETOOTH_ICON (&icon_hiby_sb_bluetooth)
+#define SB_OWN_PX 23	// the player's own marks, at the size of the notification icons beside them
+#define SB_BATTERY_W 12 // Android's 12x20 battery, at its own size
+#define SB_BATTERY_H 20
+#else
+#define SB_FONT (&font_ui_24)
+#define SB_FONT_PX 24
+#define SB_SUFFIX_FONT (&font_ui_14)
+#define SB_SUFFIX_PX 14
+#define SB_GAP 8
+#define SB_HEADSET_ICON (&icon_headphones)
+#define SB_WIFI_FULL (&icon_wifi_max)
+#define SB_BLUETOOTH_ICON (&icon_bluetooth_status)
+#endif
+
 // Where the volume glyph changes: silent, quiet, loud.
 #define VOLUME_LOW_PERCENT 1
 #define VOLUME_HIGH_PERCENT 55
@@ -132,6 +163,13 @@ static lv_color_t tint_bg;
 static lv_color_t tint_ink;
 static bool tint_active;
 static bool tint_held; // topbar_tint_hold()
+// A sheet's own tint over every page (topbar_tint_overlay), and the colours
+// the bar is wearing now, the page's or the sheet's.
+static bool overlay_on;
+static lv_color_t overlay_bg;
+static lv_color_t overlay_ink;
+static lv_color_t cur_bg;
+static lv_color_t cur_ink;
 // The tint's bar drawn see-through, over a page with a picture of its own
 // (the Springboard home's wallpaper; topbar_tint_clear_on_screen).
 static bool tint_clear;
@@ -149,7 +187,7 @@ static lv_color_t shell_color(bool known) {
 		return known ? lv_color_white() : lv_color_make(200, 200, 200);
 	}
 	if (tint_active) {
-		return known ? tint_ink : lv_color_mix(tint_ink, tint_bg, 140);
+		return known ? cur_ink : lv_color_mix(cur_ink, cur_bg, 140);
 	}
 	return known ? theme()->text_primary : theme()->text_secondary;
 }
@@ -175,7 +213,41 @@ static int parse_percent(const char *text) {
 
 // Repaints the battery indicator: level as the width of the coloured bar
 // inside the shell, plus the charging bolt on top when the charger is in.
+// The player's own marks -- play and pause, the library check, SonixLink,
+// AirPlay, a USB DAC -- brought down to the R6 Pro II's notification icons
+// (HIBY_ASSETS); left as drawn otherwise.
+static void sb_fit(lv_obj_t *img) {
+#ifdef HIBY_ASSETS
+	lv_obj_set_size(img, SB_OWN_PX, SB_OWN_PX);
+	lv_image_set_inner_align(img, LV_IMAGE_ALIGN_STRETCH);
+#else
+	(void)img;
+#endif
+}
+
 static void update_battery_indicator(int percent, bool charging) {
+#ifdef HIBY_ASSETS
+	// Android's: the level as the height of the fill, from the bottom, in the
+	// bar's ink (red when low); charging, the bolt cut out of it.
+	lv_obj_set_hidden(bat_bolt, !charging);
+	if (percent < 0) {
+		lv_obj_set_hidden(bat_fill, true);
+		lv_obj_set_style_image_recolor(bat_shell, shell_color(false), 0);
+		lv_label_set_text(bat_label, "--%");
+		return;
+	}
+	lv_label_set_text_fmt(bat_label, "%d%%", percent);
+	lv_obj_set_style_image_recolor(bat_shell, shell_color(true), 0);
+	int height = (cavity_h * percent + 50) / 100;
+	if (height < 1 && percent > 0) {
+		height = 1;
+	}
+	lv_obj_set_hidden(bat_fill, height == 0);
+	lv_obj_set_pos(bat_fill, cavity_x, cavity_y + cavity_h - height);
+	lv_obj_set_size(bat_fill, cavity_w, height);
+	lv_obj_set_style_bg_color(bat_fill, percent <= BATTERY_LOW_PERCENT ? lv_color_make(220, 60, 50) : shell_color(true), 0);
+	return;
+#endif
 	lv_image_set_src(bat_shell, charging ? &icon_battery_charging_body : &icon_battery);
 
 	if (charging) {
@@ -275,6 +347,9 @@ void topbar_refresh_volume(int percent) {
 	} else if (percent < VOLUME_HIGH_PERCENT) {
 		icon = &icon_volume_low;
 	}
+#ifdef HIBY_ASSETS
+	icon = &icon_hiby_sb_volume; // HiBy's one speaker, whatever the level
+#endif
 	lv_image_set_src(vol_icon, icon);
 }
 
@@ -330,12 +405,15 @@ static void refresh_headphone_icon(void) {
 	// whatever is plugged into them.
 	if (usb) {
 		lv_image_set_src(hp_icon, &icon_usbaudioout);
+		sb_fit(hp_icon);
 		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR, 0);
 		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
 		lv_obj_set_hidden(hp_icon, false);
 		return;
 	}
-	lv_image_set_src(hp_icon, &icon_headphones);
+	lv_obj_set_size(hp_icon, LV_SIZE_CONTENT, LV_SIZE_CONTENT); // the headset at its own size
+	lv_image_set_inner_align(hp_icon, LV_IMAGE_ALIGN_DEFAULT);
+	lv_image_set_src(hp_icon, SB_HEADSET_ICON);
 
 	if (state == JACK_NONE) {
 		lv_obj_set_hidden(hp_icon, true);
@@ -438,13 +516,18 @@ void topbar_refresh_radios(void) {
 				} else if (status.bars == 2) {
 					glyph = &icon_wifi_high;
 				}
+#ifdef HIBY_ASSETS
+				// Android's fan has five levels to the player's four.
+				static const lv_image_dsc_t *const fan[] = {&icon_hiby_sb_wifi_0, &icon_hiby_sb_wifi_2, &icon_hiby_sb_wifi_3, &icon_hiby_sb_wifi_4};
+				glyph = fan[status.bars <= 0 ? 0 : status.bars >= 3 ? 3 : status.bars];
+#endif
 				lv_image_set_src(wifi_icon, glyph);
 				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
 			} else {
 				// On but attached to nothing: the full arc, faded. The empty
 				// glyph is a single dot at this size and reads as a speck of dust
 				// rather than a radio.
-				lv_image_set_src(wifi_icon, &icon_wifi_max);
+				lv_image_set_src(wifi_icon, SB_WIFI_FULL);
 				lv_obj_set_style_image_opa(wifi_icon, RADIO_IDLE_OPA, 0);
 			}
 		}
@@ -886,7 +969,7 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_style_border_width(container_left, 0, 0);
 	lv_obj_set_style_radius(container_left, 0, 0);
 	lv_obj_set_style_pad_all(container_left, 0, 0);
-	lv_obj_set_style_pad_gap(container_left, 8, 0);
+	lv_obj_set_style_pad_gap(container_left, SB_GAP, 0);
 	lv_obj_set_scrollable(container_left, false);
 	// Not clickable, so presses reach the bar itself, whose drag handler pulls
 	// the control panel down.
@@ -902,12 +985,12 @@ void topbar_init(gui_config_t *cfg) {
 	vol_label = lv_label_create(container_left);
 	lv_label_set_text(vol_label, "--");
 	lv_obj_add_style(vol_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(vol_label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(vol_label, SB_FONT, 0);
 
 	// The jack indicator: appears when headphones are plugged in, theme-coloured
 	// for the 3.5 mm jack and gold for the 4.4 mm balanced one.
 	hp_icon = lv_image_create(container_left);
-	lv_image_set_src(hp_icon, &icon_headphones);
+	lv_image_set_src(hp_icon, SB_HEADSET_ICON);
 	lv_obj_add_style(hp_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(hp_icon, true);
 
@@ -916,6 +999,7 @@ void topbar_init(gui_config_t *cfg) {
 	play_icon = lv_image_create(container_left);
 	lv_image_set_src(play_icon, &icon_play_status);
 	lv_obj_add_style(play_icon, &theme_style_icon, 0);
+	sb_fit(play_icon);
 	lv_obj_set_hidden(play_icon, true);
 
 	// Right of it, Detect changes while it runs and briefly once it is done
@@ -923,6 +1007,7 @@ void topbar_init(gui_config_t *cfg) {
 	library_icon = lv_image_create(container_left);
 	lv_image_set_src(library_icon, &icon_library_checking);
 	lv_obj_add_style(library_icon, &theme_style_icon, 0);
+	sb_fit(library_icon);
 	lv_obj_set_hidden(library_icon, true);
 
 	// And right of that, the SonixLink logo while a phone is on the other end.
@@ -932,6 +1017,7 @@ void topbar_init(gui_config_t *cfg) {
 	sonixlink_icon = lv_image_create(container_left);
 	lv_image_set_src(sonixlink_icon, &icon_sonixlink_status);
 	lv_obj_add_style(sonixlink_icon, &theme_style_icon, 0);
+	sb_fit(sonixlink_icon);
 	lv_obj_set_hidden(sonixlink_icon, true);
 
 	// The right-hand group: radios, charge percentage and battery, packed to the
@@ -945,7 +1031,7 @@ void topbar_init(gui_config_t *cfg) {
 	// The container's default padding would push the battery about ten pixels
 	// further in than the page padding everything else lines up with.
 	lv_obj_set_style_pad_all(container_right, 0, 0);
-	lv_obj_set_style_pad_gap(container_right, 8, 0);
+	lv_obj_set_style_pad_gap(container_right, SB_GAP, 0);
 	lv_obj_set_scrollable(container_right, false);
 	lv_obj_set_clickable(container_right, false);
 	lv_obj_set_flex_flow(container_right, LV_FLEX_FLOW_ROW);
@@ -955,7 +1041,7 @@ void topbar_init(gui_config_t *cfg) {
 	// wifi, then the charge percentage and the battery. Both start hidden;
 	// topbar_refresh_radios() decides what is shown.
 	bt_icon = lv_image_create(container_right);
-	lv_image_set_src(bt_icon, &icon_bluetooth_status);
+	lv_image_set_src(bt_icon, SB_BLUETOOTH_ICON);
 	lv_obj_add_style(bt_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(bt_icon, true);
 
@@ -969,7 +1055,7 @@ void topbar_init(gui_config_t *cfg) {
 	lv_label_set_text(bat_label, "--%");
 	topbar_set_battery_percent(config_get_int("screen", "battery_percent", 1) != 0);
 	lv_obj_add_style(bat_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(bat_label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(bat_label, SB_FONT, 0);
 
 	// The battery indicator is stacked fill first, shell over it, charging bolt
 	// above both. The cavity is sized by scaling both edges and taking the
@@ -1009,9 +1095,26 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_recolor_opa(bat_bolt, LV_OPA_COVER, 0);
 	lv_obj_set_pos(bat_bolt, 0, 0);
 	lv_obj_set_hidden(bat_bolt, true);
+#ifdef HIBY_ASSETS
+	// Android's upright battery instead: its outline and bolt, and the fill in
+	// the hole its fill mask leaves (x 2-10, y 4-18 of its 12x20 box), with the
+	// percentage after it, as HiBy has them.
+	lv_obj_set_size(bat_widget, SB_BATTERY_W, SB_BATTERY_H);
+	lv_image_set_src(bat_shell, &icon_hiby_sb_battery_frame);
+	lv_image_set_src(bat_bolt, &icon_hiby_sb_battery_bolt);
+	lv_obj_set_style_image_recolor(bat_bolt, lv_color_black(), 0); // cut out of the fill
+	// Rounded outwards: the outline's inner edge falls between pixels at this
+	// size, and a fill rounded inwards leaves a hairline gap inside it.
+	cavity_x = (2 * SB_BATTERY_W) / 12;
+	cavity_w = (10 * SB_BATTERY_W + 11) / 12 - cavity_x;
+	cavity_y = (4 * SB_BATTERY_H) / 20;
+	cavity_h = (18 * SB_BATTERY_H + 19) / 20 - cavity_y;
+	lv_obj_set_style_radius(bat_fill, 0, 0);
+	lv_obj_move_to_index(bat_label, -1);
+#endif
 
 	// Clock, centred on the bar and independent of everything around it.
-	clock_label = clocklabel_create(top_bar, &font_ui_24, 24, &font_ui_14, 14);
+	clock_label = clocklabel_create(top_bar, SB_FONT, SB_FONT_PX, SB_SUFFIX_FONT, SB_SUFFIX_PX);
 	lv_obj_add_style(clock_label, &theme_style_text, 0);
 	lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
 	topbar_refresh_clock();
@@ -1104,21 +1207,24 @@ static void tint_apply(void) {
 	if (!top_bar || over_art) {
 		return; // the artwork's look holds for as long as the player is up
 	}
-	bool active = tint_screen && tint_page == tint_screen && !tint_held;
+	bool overlay = overlay_on && !tint_held;
+	bool active = overlay || (tint_screen && tint_page == tint_screen && !tint_held);
 	if (active == tint_active && !active) {
 		return;
 	}
 	tint_active = active;
+	cur_bg = overlay ? overlay_bg : tint_bg;
+	cur_ink = overlay ? overlay_ink : tint_ink;
 
 	if (active) {
-		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
-		if (tint_clear) {
+		lv_obj_set_style_bg_color(top_bar, cur_bg, 0);
+		if (tint_clear && !overlay) {
 			lv_obj_set_style_bg_opa(top_bar, LV_OPA_TRANSP, 0);
 		} else {
 			lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
 		}
-		lv_style_set_text_color(&tint_text_style, tint_ink);
-		lv_style_set_image_recolor(&tint_icon_style, tint_ink);
+		lv_style_set_text_color(&tint_text_style, cur_ink);
+		lv_style_set_image_recolor(&tint_icon_style, cur_ink);
 		lv_style_set_image_recolor_opa(&tint_icon_style, LV_OPA_COVER);
 	} else {
 		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_COLOR, 0);
@@ -1209,6 +1315,14 @@ void topbar_page_shown(lv_obj_t *screen) {
 	tint_apply();
 }
 
+void topbar_tint_overlay(bool on, lv_color_t bg, lv_color_t ink) {
+	overlay_on = on;
+	overlay_bg = bg;
+	overlay_ink = ink;
+	tint_active = !on; // apply again: the colours may be new, or the page's are back
+	tint_apply();
+}
+
 void topbar_tint_hold(bool held) {
 	if (tint_held == held) {
 		return;
@@ -1225,6 +1339,19 @@ void topbar_bring_to_front(void) {
 
 // Shows or hides the whole bar. The player page hides it so the album art can
 // start at the very top of the screen.
+void topbar_set_slide(int32_t dy, lv_opa_t opa) {
+	if (!top_bar) {
+		return;
+	}
+	if (dy == 0 && opa >= LV_OPA_COVER) {
+		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_TRANSLATE_Y, 0);
+		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_OPA, 0);
+		return;
+	}
+	lv_obj_set_style_translate_y(top_bar, dy, 0);
+	lv_obj_set_style_opa(top_bar, opa, 0);
+}
+
 void topbar_set_hidden(bool hidden) {
 	if (!top_bar) {
 		return;

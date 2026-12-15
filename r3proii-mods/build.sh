@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds sonix_player for the R3 Pro II and packs it, with this branch's extra
 # files, into Sonix's own release image. Only the player, the language files,
-# the red boot logos, the boot-logo script and the Devanagari fonts change;
+# the red boot logos, the boot-logo script and the Devanagari fonts change
+# (and Roboto is added, when the HiBy asset pack is present);
 # the kernel and every other file stay exactly as in the release.
 #
 #   r3proii-mods/build.sh <r3proii-1.3.4.upt> [out.upt]
@@ -49,6 +50,16 @@ args+=(
 	"+/usr/resource/sonix/fonts/devanagari.ttf=$A/usr/resource/sonix/fonts/devanagari.ttf"
 	"+/usr/resource/sonix/fonts/devanagari-bold.ttf=$A/usr/resource/sonix/fonts/devanagari-bold.ttf"
 )
+# The player's HiBy layout is set in Roboto when the owner has HiBy's asset pack
+# (sonix-player/assets/hiby-r6proii, not part of this repository); without it
+# the layout uses the main face and nothing is added here.
+for weight in regular medium semibold statusbar bold; do
+	case $weight in semibold) file=SemiBold ;; statusbar) file=StatusBar ;; *) file=${weight^} ;; esac
+	ROBOTO=$SRC/assets/hiby-r6proii/fonts/Roboto-$file.ttf
+	if [ -f "$ROBOTO" ]; then
+		args+=("+/usr/resource/sonix/fonts/roboto-$weight.ttf=$ROBOTO")
+	fi
+done
 KEYS=$A/usr/resource/sonix/components/streaming-keys.bin
 if [ -f "$KEYS" ]; then
 	args+=("/usr/resource/sonix/components/streaming-keys.bin=$KEYS")

@@ -39,10 +39,17 @@
 
 static bool backdrop_light;
 static bool backdrop_upright;
+static int backdrop_blur = BACKDROP_BLUR_RADIUS;
+static int backdrop_brightness = BACKDROP_BRIGHTNESS_PCT;
 
 void cover_set_backdrop_light(bool light) { backdrop_light = light; }
 
 void cover_set_backdrop_upright(bool upright) { backdrop_upright = upright; }
+
+void cover_set_backdrop_look(int blur_radius, int brightness_pct) {
+	backdrop_blur = blur_radius > 0 ? blur_radius : BACKDROP_BLUR_RADIUS;
+	backdrop_brightness = brightness_pct > 0 ? brightness_pct : BACKDROP_BRIGHTNESS_PCT;
+}
 
 // ---------------------------------------------------------------------------
 // raw (decoded, RGB888) images
@@ -751,7 +758,7 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	uint8_t *scratch = malloc((size_t)small_w * small_h * 3);
 	if (scratch) {
 		for (int i = 0; i < BACKDROP_BLUR_PASSES; i++) {
-			box_blur_pass(small, scratch, small_w, small_h, BACKDROP_BLUR_RADIUS);
+			box_blur_pass(small, scratch, small_w, small_h, backdrop_blur);
 		}
 		free(scratch);
 	}
@@ -768,9 +775,9 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	// be, the title has to stay readable on top of it.
 	for (int i = 0; i < box_w * box_h * 3; i++) {
 		if (backdrop_light) {
-			rgb[i] = (uint8_t)(255 - ((255 - rgb[i]) * BACKDROP_BRIGHTNESS_PCT) / 100);
+			rgb[i] = (uint8_t)(255 - ((255 - rgb[i]) * backdrop_brightness) / 100);
 		} else {
-			rgb[i] = (uint8_t)((rgb[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
+			rgb[i] = (uint8_t)((rgb[i] * backdrop_brightness) / 100);
 		}
 	}
 

@@ -375,6 +375,11 @@ static void refresh_kbtype_buttons(void) {
 	}
 }
 
+static void kbtype_screen_cb(lv_event_t *e) {
+	(void)e;
+	refresh_kbtype_buttons();
+}
+
 static void kbtype_pick_cb(lv_event_t *e) {
 	int t9 = (int)(intptr_t)lv_event_get_user_data(e);
 	config_set_int("other", "keyboard_t9", t9);
@@ -503,6 +508,9 @@ static void build_keyboard_page(gui_config_t *cfg) {
 	kbtype_buttons[1] = make_kbtype_pill(kb_pills, "T9", 1);
 	refresh_kbtype_buttons();
 	theme_register_refresh(refresh_kbtype_buttons);
+	// The keyboard can be switched from its own space bar too: the pills show
+	// whatever it was left at whenever the page comes up.
+	lv_obj_add_event_cb(keyboard_screen, kbtype_screen_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
 
 	switcher_attach_back_gesture(keyboard_screen);
 }

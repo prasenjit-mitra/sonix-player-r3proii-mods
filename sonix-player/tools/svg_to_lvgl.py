@@ -84,6 +84,27 @@ ICONS = [
     ("database-check.svg", "library_checked", 26),
     ("skip-back.svg", "skip_back", 34),
     ("skip-forward.svg", "skip_forward", 34),
+    # The HiBy player layout: thin line glyphs, as HiBy's own player draws them.
+    # Each is drawn in pixel units on a canvas of its own size, because every
+    # one of them was measured off HiBy's screen: a square 24-unit box cannot
+    # hold a chevron 17 px wide and 8 tall, or a pause 36 tall and 18 wide.
+    ("hiby-prev.svg", "hiby_drawn_prev", (30, 31)),
+    ("hiby-next.svg", "hiby_drawn_next", (30, 31)),
+    ("hiby-play.svg", "hiby_drawn_play", (32, 37)),
+    ("hiby-pause.svg", "hiby_drawn_pause", (20, 37)),
+    ("hiby-stop.svg", "hiby_stop", (27, 27)),  # a station, which has no pause
+    ("hiby-chevron-down.svg", "hiby_drawn_chevron_down", (20, 11)),
+    ("hiby-more.svg", "hiby_drawn_more", (8, 20)),
+    ("hiby-queue.svg", "hiby_drawn_queue", (23, 18)),
+    ("hiby-loop.svg", "hiby_loop", (33, 19)),
+    ("hiby-heart.svg", "hiby_drawn_heart", (29, 23)),
+    ("hiby-heart-solid.svg", "hiby_drawn_heart_solid", (29, 23)),
+    ("hiby-repeat-off.svg", "hiby_repeat_off", (27, 25)),
+    ("hiby-repeat-all.svg", "hiby_repeat_all", (27, 25)),
+    ("hiby-repeat-one.svg", "hiby_repeat_one", (27, 25)),
+    ("hiby-shuffle.svg", "hiby_shuffle", (27, 25)),
+    ("hiby-shuffle-repeat.svg", "hiby_shuffle_repeat", (27, 25)),
+    ("hiby-hr.svg", "hiby_hr", (28, 21)),  # the Hi-Res mark, recoloured gold
     # The control centre's transport, a size up from the player's: the sheet is
     # reached by feel over whatever was on screen.
     ("play.svg", "play_large", 48),

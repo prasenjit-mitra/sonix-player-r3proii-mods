@@ -107,6 +107,32 @@ static const char *const KB_SYM2_ROWS[KB_LAYOUT_ROWS] = {
 #define KB_FLICK_THRESHOLD 22
 #define KB_T9_COMMIT_MS 800
 
+// Room for fingers. On the player's small panel a fingertip covers a key and a
+// half, and two things lost letters there that a mouse never shows: a press
+// landing in the gap between two keys, which belongs to neither, and a finger
+// rolling a few pixels as it lifts, which LVGL took for the start of a scroll of
+// the page behind and so never sent the click. The gaps are narrow, every key
+// answers to a press in the half gap around it, and no key hands its press on
+// to a scroll.
+#define KB_TRAY_PAD_HOR 4 // the tray's side margins
+#define KB_TRAY_PAD_VER 7 // ... top and bottom
+#define KB_KEY_GAP 4	  // between two keys of a row
+#define KB_ROW_GAP 7	  // between two rows
+#define KB_KEY_REACH 3	  // how far past its edges a key takes a press: half the row gap, and a little over half the key gap
+
+// The marks a field's kind puts on the bottom row (keyboard_set_field_kind):
+// an address has no spaces, so its four marks take the space bar's place; a
+// login keeps it, with "@" before and "." after.
+#define KB_MARK_KEYS 4
+
+// The shortcuts standing on the keyboard while an address is typed, as a
+// phone's suggestions do: the two schemes (an address without one is taken to
+// be http://, so a server behind HTTPS needs it written) and the commonest
+// endings, .local being a home server's own.
+#define KB_HINT_H 52
+#define KB_HINT_COUNT 6
+static const char *const KB_HINTS[KB_HINT_COUNT] = {"https://", "http://", ".com", ".net", ".org", ".local"};
+
 // Number mode: the digit first, then the sixteen symbols of the first QWERTY
 // symbol page shared out at the tail of each cycle (.,:; -_ '" !? () &@ + %),
 // none left out.
@@ -205,6 +231,11 @@ struct keyboard_s {
 	bool jp_built;
 	int jp_width, jp_height, jp_row_h, jp_key_w;
 	lv_obj_t *qwerty_row4;
+	lv_obj_t *space_btn; // the QWERTY's; makes way for the address marks
+	// The marks a field's kind puts on the bottom row (kb_apply_kind).
+	lv_obj_t *mark_btn[KB_MARK_KEYS];
+	lv_obj_t *mark_label[KB_MARK_KEYS];
+	lv_obj_t *hint_bar; // the address shortcuts (KB_HINTS)
 	const lv_image_dsc_t *accept_icon;
 	const char *accept_text;
 	lv_event_cb_t on_accept;
@@ -232,6 +263,7 @@ struct keyboard_s {
 	int cand_page;
 
 	bool mode_long_pressed; // the "123" key opened the layout menu; eat its click
+	bool space_long_pressed; // the space bar opened the keyboard menu; the same
 	bool shift;
 	bool caps; // set by a shift double-tap: upper case until shift is pressed again
 	uint32_t shift_tap_ms; // last shift tap, to recognise the double
@@ -278,15 +310,63 @@ static lv_color_t kb_tray_color(void) {
 // Japanese: romaji to kana on the letter rows (kana.c)
 // ---------------------------------------------------------------------------
 
-// A password is typed as Latin, whatever the Japanese mode key was left at.
-static bool kb_is_password(const keyboard_t *kb) { return kb->field && lv_textarea_get_password_mode(kb->field); }
+// What each field holds (keyboard_set_field_kind). A handful of fields are
+// anything but text -- a server's address, a user name -- so a small table
+// does, each entry going with its field.
+#define KB_MAX_KINDS 16
+static struct {
+	lv_obj_t *field;
+	keyboard_kind_t kind;
+} field_kinds[KB_MAX_KINDS];
+
+static void kb_kind_field_deleted_cb(lv_event_t *e) { keyboard_set_field_kind(lv_event_get_target(e), KEYBOARD_KIND_TEXT); }
+
+void keyboard_set_field_kind(lv_obj_t *field, keyboard_kind_t kind) {
+	if (!field) {
+		return;
+	}
+	int free_slot = -1;
+	for (int i = 0; i < KB_MAX_KINDS; i++) {
+		if (field_kinds[i].field == field) {
+			if (kind == KEYBOARD_KIND_TEXT) {
+				field_kinds[i].field = NULL; // text is what a field not in the table is
+				lv_obj_remove_event_cb_with_user_data(field, kb_kind_field_deleted_cb, NULL);
+			} else {
+				field_kinds[i].kind = kind;
+			}
+			return;
+		}
+		if (!field_kinds[i].field && free_slot < 0) {
+			free_slot = i;
+		}
+	}
+	if (kind == KEYBOARD_KIND_TEXT || free_slot < 0) {
+		return;
+	}
+	field_kinds[free_slot].field = field;
+	field_kinds[free_slot].kind = kind;
+	lv_obj_add_event_cb(field, kb_kind_field_deleted_cb, LV_EVENT_DELETE, NULL);
+}
+
+static keyboard_kind_t kb_kind(const keyboard_t *kb) {
+	for (int i = 0; kb->field && i < KB_MAX_KINDS; i++) {
+		if (field_kinds[i].field == kb->field) {
+			return field_kinds[i].kind;
+		}
+	}
+	return KEYBOARD_KIND_TEXT;
+}
+
+// A password is typed as Latin, whatever the Japanese mode key was left at,
+// and so are an address and a login: what is typed has to be what is stored.
+static bool kb_is_password(const keyboard_t *kb) { return kb->field && (lv_textarea_get_password_mode(kb->field) || kb_kind(kb) != KEYBOARD_KIND_TEXT); }
 
 // The mode of the Japanese layout as it is in force.
 static uint8_t kb_jp_mode_now(const keyboard_t *kb) { return kb_is_password(kb) ? KB_JP_LATIN : kb->jp_mode; }
 
 // Romaji becomes kana on the letter rows of the Japanese layout, except in a
 // password, where what is typed has to be what is stored.
-static bool kb_romaji_active(const keyboard_t *kb) { return kb->layout == KB_LAYOUT_JAPANESE && !kb->symbols && kb->jp_mode != KB_JP_LATIN && kb->field && !lv_textarea_get_password_mode(kb->field); }
+static bool kb_romaji_active(const keyboard_t *kb) { return kb->layout == KB_LAYOUT_JAPANESE && !kb->symbols && kb->jp_mode != KB_JP_LATIN && kb->field && !kb_is_password(kb); }
 
 // The keypad shows kana, not Latin letters or digits: the Japanese layout, in
 // hiragana or katakana, on the letters page.
@@ -305,7 +385,7 @@ static void kb_show_panel(keyboard_t *kb) {
 	bool t9 = config_get_int("other", "keyboard_t9", 0) != 0;
 	bool japanese = kb->layout == KB_LAYOUT_JAPANESE && !kb->t9_numbers;
 	// What is typed into a password has to be what is stored: Latin, on the QWERTY.
-	bool password = kb->field && lv_textarea_get_password_mode(kb->field);
+	bool password = kb_is_password(kb);
 	bool kana_pad = kb->kpad && t9 && japanese && kb->jp_mode != KB_JP_LATIN && !password;
 	bool qwerty = !t9 || (japanese && (kb->jp_mode == KB_JP_LATIN || password));
 	if (kb->kpad) {
@@ -382,7 +462,7 @@ static void kb_cand_hide(keyboard_t *kb) {
 
 // Kanji are offered while typing hiragana, in the Japanese layout, into a
 // field that is not a password, with the keyboard on screen.
-static bool kb_cand_active(const keyboard_t *kb) { return kb->layout == KB_LAYOUT_JAPANESE && kb->jp_mode == KB_JP_HIRAGANA && !kb->symbols && !kb->t9_numbers && kb->field && !lv_textarea_get_password_mode(kb->field) && kb->tray && !lv_obj_is_hidden(kb->tray); }
+static bool kb_cand_active(const keyboard_t *kb) { return kb->layout == KB_LAYOUT_JAPANESE && kb->jp_mode == KB_JP_HIRAGANA && !kb->symbols && !kb->t9_numbers && kb->field && !kb_is_password(kb) && kb->tray && !lv_obj_is_hidden(kb->tray); }
 
 // The buttons carry the candidates of the current page; the key at the end
 // turns the page and is there only when there is more than one.
@@ -555,6 +635,58 @@ static const char *kb_t9_step(const keyboard_t *kb, int key, int tap) {
 // widget while a finger is on it is how a keyboard crashes.
 static void kb_japanese_ensure(keyboard_t *kb); // below, with the keys it builds
 
+// The address shortcuts are up with the keyboard, for an address only.
+static void kb_hints_sync(keyboard_t *kb) {
+	if (!kb->hint_bar) {
+		return;
+	}
+	bool show = kb->tray && !lv_obj_is_hidden(kb->tray) && kb_kind(kb) == KEYBOARD_KIND_ADDRESS;
+	lv_obj_set_hidden(kb->hint_bar, !show);
+	if (show) {
+		lv_obj_move_foreground(kb->hint_bar);
+	}
+}
+
+// The bottom row for the field's kind. An address -- a domain name as often as
+// an IP address, so the letters stay where they are -- gets ":" "/" "-" "."
+// where the space bar was; a login keeps the space bar between "@" and ".".
+// The digits are a tap away on "123" for both, as always.
+static void kb_apply_kind(keyboard_t *kb) {
+	if (!kb->space_btn) {
+		return;
+	}
+	static const char *const ADDRESS[KB_MARK_KEYS] = {":", "/", "-", "."};
+	static const char *const LOGIN[KB_MARK_KEYS] = {"@", ".", NULL, NULL};
+	keyboard_kind_t kind = kb_kind(kb);
+	const char *const *marks = kind == KEYBOARD_KIND_ADDRESS ? ADDRESS : kind == KEYBOARD_KIND_LOGIN ? LOGIN : NULL;
+	lv_obj_set_hidden(kb->space_btn, kind == KEYBOARD_KIND_ADDRESS);
+	for (int i = 0; i < KB_MARK_KEYS; i++) {
+		const char *mark = marks ? marks[i] : NULL;
+		lv_obj_set_hidden(kb->mark_btn[i], !mark);
+		if (mark) {
+			lv_label_set_text(kb->mark_label[i], mark);
+		}
+		// A login's two sit beside the space bar at a letter key's width and a
+		// half; an address's four share the space bar's room.
+		bool beside = kind == KEYBOARD_KIND_LOGIN;
+		lv_obj_set_flex_grow(kb->mark_btn[i], beside ? 0 : 1);
+		if (beside) {
+			lv_obj_set_width(kb->mark_btn[i], kb->jp_key_w + 14);
+		}
+	}
+	// The row laid out again from the space bar on, whatever order the last
+	// kind left it in: each key sent to the end in turn, the accept key last.
+	// The keys before the space bar ("123", the Japanese mode key) stay put.
+	lv_obj_t *const login[] = {kb->mark_btn[0], kb->space_btn, kb->mark_btn[1], kb->mark_btn[2], kb->mark_btn[3]};
+	lv_obj_t *const other[] = {kb->space_btn, kb->mark_btn[0], kb->mark_btn[1], kb->mark_btn[2], kb->mark_btn[3]};
+	lv_obj_t *const *order = kind == KEYBOARD_KIND_LOGIN ? login : other;
+	for (int i = 0; i < KB_MARK_KEYS + 1; i++) {
+		lv_obj_move_to_index(order[i], -1);
+	}
+	lv_obj_move_to_index(kb->accept_btn, -1);
+	kb_hints_sync(kb);
+}
+
 static void kb_apply_layout(keyboard_t *kb) {
 	if (!kb->rows[0]) {
 		return;
@@ -593,6 +725,7 @@ static void kb_apply_layout(keyboard_t *kb) {
 	}
 	lv_obj_move_to_index(kb->delete_btn, (int32_t)lv_obj_get_child_count(kb->rows[2]) - 1);
 
+	kb_apply_kind(kb);
 	kb_refresh_caps(kb);
 }
 
@@ -843,6 +976,10 @@ static void kb_t9_space_cb(lv_event_t *e) {
 	if (!kb || !kb->field) {
 		return;
 	}
+	if (kb->space_long_pressed) {
+		kb->space_long_pressed = false; // the press opened the keyboard menu
+		return;
+	}
 	kb_t9_commit(kb);
 	lv_textarea_add_text(kb->field, " ");
 	kb_cand_refresh(kb);
@@ -1035,11 +1172,93 @@ static void kb_mode_cb(lv_event_t *e) {
 
 static void kb_space_cb(lv_event_t *e) {
 	keyboard_t *kb = lv_event_get_user_data(e);
+	if (kb && kb->space_long_pressed) {
+		kb->space_long_pressed = false; // the press opened the keyboard menu
+		return;
+	}
 	if (kb && kb->field) {
 		kb_kana_flush(kb); // a waiting n becomes its kana before the space
 		lv_textarea_add_text(kb->field, " ");
 		kb_cand_refresh(kb);
 	}
+}
+
+// A mark of the field's kind (kb_apply_kind): typed as its cap says.
+static void kb_mark_cb(lv_event_t *e) {
+	keyboard_t *kb = lv_event_get_user_data(e);
+	lv_obj_t *btn = lv_event_get_current_target(e);
+	if (!kb || !kb->field || !btn) {
+		return;
+	}
+	lv_obj_t *label = lv_obj_get_child(btn, 0);
+	if (label) {
+		kb_type(kb, lv_label_get_text(label));
+	}
+}
+
+// An address shortcut. A scheme goes at the front, in place of the one there
+// if any, wherever the caret is: it is often the last thing remembered. An
+// ending is typed at the caret.
+static void kb_hint_cb(lv_event_t *e) {
+	keyboard_t *kb = lv_event_get_user_data(e);
+	lv_obj_t *btn = lv_event_get_current_target(e);
+	lv_obj_t *label = btn ? lv_obj_get_child(btn, 0) : NULL;
+	if (!kb || !kb->field || !label) {
+		return;
+	}
+	const char *hint = lv_label_get_text(label);
+	size_t hint_len = strlen(hint);
+	if (hint_len < 3 || strcmp(hint + hint_len - 3, "://") != 0) {
+		kb_type(kb, hint);
+		return;
+	}
+	const char *text = lv_textarea_get_text(kb->field);
+	const char *rest = strstr(text, "://");
+	rest = rest ? rest + 3 : text;
+	size_t size = hint_len + strlen(rest) + 1;
+	char *joined = malloc(size);
+	if (!joined) {
+		return;
+	}
+	snprintf(joined, size, "%s%s", hint, rest);
+	lv_textarea_set_text(kb->field, joined); // the caret goes to the end
+	free(joined);
+}
+
+// The full keyboard or the keypad, from the space bar: the same choice as the
+// setting, made where the typing is. Every keyboard follows, as they do the
+// setting.
+static void kb_type_pick(void *user) {
+	int t9 = (int)(intptr_t)user;
+	if ((config_get_int("other", "keyboard_t9", 0) != 0) == (t9 != 0)) {
+		return;
+	}
+	config_set_int("other", "keyboard_t9", t9);
+	config_save();
+	keyboard_refresh_type();
+}
+
+// A new press on the space bar starts clean, whatever the last one did.
+static void kb_space_pressed_cb(lv_event_t *e) {
+	keyboard_t *kb = lv_event_get_user_data(e);
+	if (kb) {
+		kb->space_long_pressed = false;
+	}
+}
+
+static void kb_type_menu_cb(lv_event_t *e) {
+	keyboard_t *kb = lv_event_get_user_data(e);
+	if (!kb) {
+		return;
+	}
+	bool t9 = config_get_int("other", "keyboard_t9", 0) != 0;
+	// The names the setting's own pills wear.
+	popover_item_t items[2] = {
+		{"QWERTY", kb_type_pick, (void *)(intptr_t)0, !t9},
+		{"T9", kb_type_pick, (void *)(intptr_t)1, t9},
+	};
+	kb->space_long_pressed = true;
+	popover_show(lv_event_get_current_target(e), items, 2);
 }
 
 // The key beside "123" on the Japanese layout: hiragana -> katakana -> Latin.
@@ -1295,7 +1514,7 @@ static lv_obj_t *kb_make_row(lv_obj_t *parent, int height) {
 	lv_obj_set_style_bg_opa(row, 0, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_style_pad_gap(row, 6, 0);
+	lv_obj_set_style_pad_gap(row, KB_KEY_GAP, 0);
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1319,6 +1538,11 @@ static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *u
 	lv_obj_set_style_shadow_color(btn, lv_color_black(), 0);
 	lv_obj_set_style_shadow_offset_y(btn, 1, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
+	// A press in the gap is the nearer key's, and a finger that rolls as it
+	// lifts still types: the press stays the key's, never a scroll's.
+	lv_obj_set_ext_click_area(btn, KB_KEY_REACH);
+	lv_obj_set_scrollable(btn, false);
+	lv_obj_set_scroll_chain(btn, false);
 	if (cb) {
 		lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, user);
 	}
@@ -1451,6 +1675,9 @@ static void kb_refresh_theme(void) {
 		}
 		if (kb->cand_bar) {
 			lv_obj_set_style_bg_color(kb->cand_bar, kb_tray_color(), 0);
+		}
+		if (kb->hint_bar) {
+			lv_obj_set_style_bg_color(kb->hint_bar, kb_tray_color(), 0);
 		}
 		kb_refresh_caps(kb);
 	}
@@ -1644,14 +1871,15 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_opa(kb->tray, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(kb->tray, 0, 0);
 	lv_obj_set_style_radius(kb->tray, 0, 0);
-	lv_obj_set_style_pad_all(kb->tray, 8, 0);
-	lv_obj_set_style_pad_gap(kb->tray, 7, 0);
+	lv_obj_set_style_pad_hor(kb->tray, KB_TRAY_PAD_HOR, 0);
+	lv_obj_set_style_pad_ver(kb->tray, KB_TRAY_PAD_VER, 0);
+	lv_obj_set_style_pad_gap(kb->tray, KB_ROW_GAP, 0);
 	lv_obj_set_scrollable(kb->tray, false);
 	lv_obj_set_flex_flow(kb->tray, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(kb->tray, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	int row_h = (height - 16 - 3 * 7) / 4;
-	int key_w = (width - 16 - 9 * 6) / 10;
+	int row_h = (height - 2 * KB_TRAY_PAD_VER - 3 * KB_ROW_GAP) / 4;
+	int key_w = (width - 2 * KB_TRAY_PAD_HOR - 9 * KB_KEY_GAP) / 10;
 	kb->jp_row_h = row_h;
 	kb->jp_key_w = key_w;
 	int index = 0;
@@ -1664,7 +1892,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_opa(kb->qwerty, 0, 0);
 	lv_obj_set_style_border_width(kb->qwerty, 0, 0);
 	lv_obj_set_style_pad_all(kb->qwerty, 0, 0);
-	lv_obj_set_style_pad_gap(kb->qwerty, 7, 0);
+	lv_obj_set_style_pad_gap(kb->qwerty, KB_ROW_GAP, 0);
 	lv_obj_set_scrollable(kb->qwerty, false);
 	lv_obj_set_flex_flow(kb->qwerty, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(kb->qwerty, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1710,6 +1938,15 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->qwerty_row4 = row4;
 	lv_obj_t *space = kb_make_key(row4, 0, kb_space_cb, kb); // grows
 	kb_key_icon(space, &icon_space);
+	kb->space_btn = space;
+	// Held, the space bar offers the other keyboard, as a phone's does.
+	lv_obj_add_event_cb(space, kb_type_menu_cb, LV_EVENT_LONG_PRESSED, kb);
+	lv_obj_add_event_cb(space, kb_space_pressed_cb, LV_EVENT_PRESSED, kb);
+	for (int i = 0; i < KB_MARK_KEYS; i++) {
+		kb->mark_btn[i] = kb_make_key(row4, 0, kb_mark_cb, kb);
+		kb->mark_label[i] = kb_key_label(kb->mark_btn[i]);
+		lv_obj_set_hidden(kb->mark_btn[i], true);
+	}
 	kb->accept_btn = kb_make_key(row4, 84, NULL, NULL);
 	lv_obj_add_event_cb(kb->accept_btn, kb_accept_flush_cb, LV_EVENT_CLICKED, kb);
 	if (on_accept) {
@@ -1734,13 +1971,13 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_opa(kb->t9, 0, 0);
 	lv_obj_set_style_border_width(kb->t9, 0, 0);
 	lv_obj_set_style_pad_all(kb->t9, 0, 0);
-	lv_obj_set_style_pad_gap(kb->t9, 7, 0);
+	lv_obj_set_style_pad_gap(kb->t9, KB_ROW_GAP, 0);
 	lv_obj_set_scrollable(kb->t9, false);
 	lv_obj_set_flex_flow(kb->t9, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(kb->t9, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	kb->t9_last_key = -1;
-	int t9_key_w = (width - 16 - 2 * 6) / 3;
+	int t9_key_w = (width - 2 * KB_TRAY_PAD_HOR - 2 * KB_KEY_GAP) / 3;
 	for (int r = 0; r < 3; r++) {
 		lv_obj_t *trow = kb_make_row(kb->t9, row_h);
 		for (int c = 0; c < 3; c++) {
@@ -1765,6 +2002,8 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	// The "0" that takes the shift icon's place in number mode.
 	lv_obj_t *t9_space = kb_make_key(t9_row4, 0, kb_t9_space_cb, kb); // grows
 	kb_key_icon(t9_space, &icon_space);
+	lv_obj_add_event_cb(t9_space, kb_type_menu_cb, LV_EVENT_LONG_PRESSED, kb);
+	lv_obj_add_event_cb(t9_space, kb_space_pressed_cb, LV_EVENT_PRESSED, kb);
 	lv_obj_t *t9_del = kb_make_key(t9_row4, key_w + 14, kb_delete_cb, kb);
 	kb_key_icon(t9_del, &icon_delete);
 	lv_obj_add_event_cb(t9_del, kb_delete_cb, LV_EVENT_LONG_PRESSED_REPEAT, kb);
@@ -1790,6 +2029,31 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 
 	// One of the three panels shows, per the setting and the layout.
 	kb_show_panel(kb);
+
+	// The address shortcuts: a strip standing on the tray like the kanji
+	// candidates, buttons as wide as their words.
+	kb->hint_bar = lv_obj_create(parent);
+	lv_obj_set_size(kb->hint_bar, width, KB_HINT_H);
+	lv_obj_align(kb->hint_bar, LV_ALIGN_BOTTOM_MID, 0, -height);
+	lv_obj_set_style_bg_color(kb->hint_bar, kb_tray_color(), 0);
+	lv_obj_set_style_bg_opa(kb->hint_bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(kb->hint_bar, 0, 0);
+	lv_obj_set_style_radius(kb->hint_bar, 0, 0);
+	lv_obj_set_style_pad_hor(kb->hint_bar, KB_TRAY_PAD_HOR, 0);
+	lv_obj_set_style_pad_top(kb->hint_bar, KB_TRAY_PAD_VER, 0);
+	lv_obj_set_style_pad_bottom(kb->hint_bar, 0, 0);
+	lv_obj_set_style_pad_gap(kb->hint_bar, KB_KEY_GAP, 0);
+	lv_obj_set_flex_flow(kb->hint_bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(kb->hint_bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_scrollable(kb->hint_bar, false);
+	for (int i = 0; i < KB_HINT_COUNT; i++) {
+		lv_obj_t *hint = kb_make_key(kb->hint_bar, 0, kb_hint_cb, kb);
+		lv_obj_set_flex_grow(hint, 1);
+		lv_obj_t *label = kb_key_label(hint);
+		lv_obj_set_style_text_font(label, &font_ui_20, 0);
+		lv_label_set_text(label, KB_HINTS[i]);
+	}
+	lv_obj_set_hidden(kb->hint_bar, true);
 
 	// The preview bubble lives above the keyboard, on the page itself, so it
 	// can overhang the top row.
@@ -1873,8 +2137,10 @@ void keyboard_set_visible(keyboard_t *kb, bool visible) {
 	if (visible) {
 		lv_obj_set_hidden(kb->tray, false);
 		kb_cand_refresh(kb);
+		kb_hints_sync(kb);
 	} else {
 		lv_obj_set_hidden(kb->tray, true);
+		kb_hints_sync(kb);
 		kb_cand_hide(kb);
 		kb_preview_hide(kb);
 		kb_variants_close(kb);
@@ -1882,6 +2148,15 @@ void keyboard_set_visible(keyboard_t *kb, bool visible) {
 }
 
 bool keyboard_is_visible(keyboard_t *kb) { return kb && kb->tray && !lv_obj_is_hidden(kb->tray); }
+
+bool keyboard_visible_on(lv_obj_t *screen) {
+	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
+		if (keyboard_is_visible(kb) && lv_obj_get_screen(kb->tray) == screen) {
+			return true;
+		}
+	}
+	return false;
+}
 
 void keyboard_set_field(keyboard_t *kb, lv_obj_t *field) {
 	if (kb) {
