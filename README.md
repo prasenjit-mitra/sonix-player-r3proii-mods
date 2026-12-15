@@ -3,8 +3,12 @@
 A personal fork of **[Sonix Player](https://github.com/Tartarus6/sonix-player)** by Tartarus6,
 based on Sonix **v1.3.4**, for the **HiBy R3 Pro II**. Sonix itself is all Tartarus6's and its
 contributors' work. This branch adds a few things I wanted for my own use: a horizontal Cover
-Flow, star ratings, a phone-style home screen, an e-ink look and more. The new features were
-written with AI help.
+Flow, star ratings, a phone-style home screen, an e-ink look, a HiBy-style player with a mini
+player, and more. The new features were written with AI help.
+
+The HiBy Enhanced player layout and the status bar use icons and the Roboto font taken from HiBy's
+public R6 Pro II firmware (v1.60); they are in `sonix-player/assets/hiby-r6proii`, with where
+each comes from in its `ORIGIN.txt`. Roboto is under the Apache License 2.0.
 
 - **What's added:** [r3proii-mods/CHANGELOG.md](r3proii-mods/CHANGELOG.md)
 - **Every change, line by line:** [compare with Sonix v1.3.4](../../compare/v1.3.4...r3proii-mods)

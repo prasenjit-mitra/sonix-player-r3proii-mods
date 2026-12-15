@@ -3,7 +3,7 @@
 Base: **Sonix Player v1.3.4** by Tartarus6 ([upstream](https://github.com/Tartarus6/sonix-player)),
 HiBy R3 Pro II only. Everything below is added on top of it.
 
-## Unreleased (1.3.4-r3proii.2)
+## 1.3.4-r3proii.2
 
 - **Cover Flow:** the long-press menu opens under the track. When there isn't room, the track
   card glides up just far enough and settles back when the menu closes. The menu never covers
@@ -50,6 +50,55 @@ HiBy R3 Pro II only. Everything below is added on top of it.
   server. **Download** is in the player's menu as well.
 - **Tiles:** captions fit the tile on the player (Smart playlists' "Recently added" and
   "Recently played" were cut off).
+- **HiBy player layout** (Settings > Music > Now Playing > HiBy Enhanced), modelled on HiBy's own
+  R6 Pro II player:
+  - the status bar over a dark page, a thin ⌄ to close and the title over the artist;
+  - the cover edge to edge, its foot fading to black;
+  - favourite, play mode and queue over the cover;
+  - the format as figures ("96 KHz | 24bits | 2116 Kbps");
+  - a thin yellow seek bar with a round white knob, and thin previous, play and next.
+
+  A row of badges over the cover shows what the sound goes through: DSD, Hi-Res (a gold HR
+  mark), DSP (any effect switched on), USB (a DAC on the USB-C port), the Bluetooth codec and
+  SONIX Link. The USB DAC's name shows under the title. Without HiBy's own icons and font,
+  drawn stand-ins and the main font are used. The page stays dark in the light theme too.
+- **HiBy Enhanced** (the HiBy layout's new name) goes further than HiBy's own screen:
+  - the title (bold) and the artist under the cover, scrolling when long, with the track's
+    five stars at the end of the artist's line;
+  - ⌄, a lyrics search button and ⋮ always at the top; the status bar comes in, over a light
+    darkening, with a tap on the cover or a swipe down, and goes with another tap;
+  - lyrics in the Apple Music style over HiBy's blurred cover, with the status bar up;
+  - the two page dots only on a song that has lyrics;
+  - HiBy's own icons, at their weight, and Hi-Res meaning 24-bit lossless (as Qobuz, Tidal and
+    Amazon count it).
+- **Mini player:** ⌄ on HiBy Enhanced shrinks the player into a bar at the foot of the screen
+  that stays while you browse anything (library, settings, Subsonic, podcasts, books, radio):
+  cover, title, artist, play/pause and next; tap it to grow the player back. It keeps away from
+  the home screen, Cover Flow, the keyboard and any page with its own button at its foot, and
+  lists get room at their end so nothing hides under it.
+- **Status bar:** the R6 Pro II's icons (speaker, Wi-Fi, Bluetooth, headphones, upright battery)
+  and its narrow Roboto, at the size Sonix's bar has always had.
+- **Font:** Settings > Appearance > Font: Standard or Roboto (the R6 Pro II's system font) for
+  the whole interface, applied at once.
+- **Cover Flow** is dark in the light theme too, status bar included, and is the first tile on
+  the Music page again.
+- **Keyboard:**
+  - a server address field keeps the letters (domain names as well as IP addresses) and has
+    `: / - .` on the bottom row, with https://, http://, .com, .net, .org and .local above the
+    keys; user name fields have `@` and `.`;
+  - hold the space bar to switch between QWERTY and T9;
+  - fewer missed letters: no dead gaps between keys, and a finger that rolls as it lifts no
+    longer turns the tap into a scroll; slightly wider keys.
+- **Large text:** the badge pills, an album page's heading (its name, length and first track
+  now have room) and the mini player fit at the large size.
+- **Developer options:** the log file's path stays on one line, shortened from the front, instead
+  of running into its label.
+- **The other layouts** stay exactly as they were after switching away from HiBy Enhanced (the
+  times and stars had moved under the buttons, and Alternative's panel had lost its blur).
+
+Under the hood: the PC simulator renders text with the device's own FreeType build, can show the
+screen at the player's real size (`SONIX_SIM_ZOOM`), and has a check for text cut short
+(`SONIX_TEXT_AUDIT`).
 
 ## 1.3.4-r3proii.1
 
